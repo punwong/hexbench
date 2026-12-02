@@ -333,6 +333,21 @@ function Keyboard() {
     [send, tapMod],
   );
 
+  // 方向键、数字小键盘做成正方形：边长就用主键区一行的实际高度。
+  const bodyRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const element = bodyRef.current;
+    if (!element) return;
+    const update = () => {
+      const height = (element.clientHeight - 5 * 6) / 6;
+      if (height > 0) element.style.setProperty("--key-h", `${height.toFixed(1)}px`);
+    };
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+
   const startRecord = useCallback(() => {
     setRecorded([]);
     setRecording(true);
@@ -442,7 +457,7 @@ function Keyboard() {
           </button>
         </div>
       </div>
-      <div className="kb-body">
+      <div className="kb-body" ref={bodyRef}>
         <div className="kb-main">
           {mainRows.map((row, index) => (
             <div className="kb-row" key={index}>

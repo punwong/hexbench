@@ -81,6 +81,7 @@ body {
 }
 
 .kb-body {
+  --key-h: 56px;
   flex: 1 1 auto;
   display: flex;
   gap: 8px;
@@ -141,18 +142,31 @@ body {
 }
 
 .kb-nav {
-  /* 侧栏按比例占位：窗口缩小的时候主键区不会被挤得太窄。 */
-  flex: 0 0 12.5%;
+  /* 方向键区：键做成正方形，整列贴着顶部排。 */
+  flex: 0 0 auto;
   display: flex;
   flex-direction: column;
   gap: 6px;
+  align-content: flex-start;
+}
+
+.kb-nav .kb-row {
+  flex: 0 0 var(--key-h);
+  height: var(--key-h);
+  gap: 6px;
+}
+
+.kb-nav .kb-key {
+  flex: 0 0 var(--key-h);
+  width: var(--key-h);
 }
 
 .kb-numpad {
-  flex: 0 0 13.5%;
+  flex: 0 0 auto;
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  grid-template-rows: repeat(5, 1fr);
+  align-content: flex-start;
+  grid-template-columns: repeat(4, var(--key-h));
+  grid-template-rows: repeat(5, var(--key-h));
   grid-template-areas:
     "numlock numdiv nummul numsub"
     "n7 n8 n9 numadd"
