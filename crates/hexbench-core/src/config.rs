@@ -66,6 +66,8 @@ pub struct Config {
     pub desktop: DesktopSettings,
     /// 显示器方案：按屏幕组合记住的边缘设置 + 格子布局。
     pub profiles: ProfileSettings,
+    /// 虚拟键盘。
+    pub keyboard: KeyboardSettings,
     pub sync: SyncSettings,
     pub updates: UpdateSettings,
     pub ui: UiSettings,
@@ -83,6 +85,7 @@ impl Default for Config {
             notes: NotesSettings::default(),
             desktop: DesktopSettings::default(),
             profiles: ProfileSettings::default(),
+            keyboard: KeyboardSettings::default(),
             sync: SyncSettings::default(),
             updates: UpdateSettings::default(),
             ui: UiSettings::default(),
@@ -839,6 +842,36 @@ pub fn display_summary(monitors: &[crate::model::Monitor]) -> String {
         format!("{} 块屏 · {body}", monitors.len())
     } else {
         body
+    }
+}
+
+/// 虚拟键盘：按热键（默认 Alt+2）呼出的全尺寸软键盘，点在它上面的键会送给
+/// 当前前台窗口——远程软件把键盘抢走、或者手边没有键盘时用它。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct KeyboardSettings {
+    pub enabled: bool,
+    /// 呼出 / 收起虚拟键盘的快捷键。
+    pub hotkey: String,
+    /// 桌面上放一个能拖动的悬浮图标，点它也能呼出。
+    pub floating_icon: bool,
+    /// 悬浮图标的位置（物理像素）；-1 表示还没摆过，用默认的右下角。
+    pub icon_x: i32,
+    pub icon_y: i32,
+    /// 右侧带数字小键盘。
+    pub numpad: bool,
+}
+
+impl Default for KeyboardSettings {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            hotkey: "Alt+2".to_string(),
+            floating_icon: false,
+            icon_x: -1,
+            icon_y: -1,
+            numpad: true,
+        }
     }
 }
 
