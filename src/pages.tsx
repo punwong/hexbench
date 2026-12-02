@@ -1284,6 +1284,16 @@ export function KeyboardPage({
         >
           <Toggle checked={keyboard.floatingIcon} onChange={setIcon} />
         </Row>
+        <Row label="键盘大小" hint="占工作区宽度的比例；高度按内容自动算，比例不变">
+          <Slider
+            value={keyboard.sizePercent ?? 65}
+            min={35}
+            max={100}
+            step={1}
+            onChange={(value) => update({ keyboard: { sizePercent: value } })}
+            format={(value) => `${value}%`}
+          />
+        </Row>
         <Row label="带数字小键盘" hint="屏幕比较窄时可以关掉，键盘会窄一些">
           <Toggle
             checked={keyboard.numpad}

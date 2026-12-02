@@ -1351,7 +1351,9 @@ fn reveal_keyboard(app: &AppHandle, window: &tauri::WebviewWindow) {
         Some((left, top, right, bottom)) => {
             let work_w = right - left;
             let work_h = bottom - top;
-            let width = (work_w * 65 / 100).clamp(720, 1320);
+            // 宽度按设置里的百分比，高度由宽度推出来——宽高比固定，只有一个滑条。
+            let percent = keyboard_settings(app).size_percent.clamp(30, 100) as i32;
+            let width = (work_w * percent / 100).clamp(620, work_w - 40);
             // 键宽 k 由宽度反推（主键区宽度扣掉两侧间隙正好是 15 个键），
             // 高度按 6 行 + 顶部按钮行和留白算，最后一行不会被裁掉。
             let key = ((width - 130) as f64 / 19.0).max(24.0);
