@@ -103,6 +103,16 @@ body {
   min-height: 0;
 }
 
+/* 主键区的行高也钉成「一个标准键的宽度」：字母键就是正方形。 */
+.kb-main .kb-row {
+  flex: 0 0 var(--key-h);
+  height: var(--key-h);
+}
+
+.kb-main {
+  align-content: flex-start;
+}
+
 .kb-key {
   flex: 1 1 0;
   min-width: 0;

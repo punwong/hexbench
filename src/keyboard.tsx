@@ -339,8 +339,11 @@ function Keyboard() {
     const element = bodyRef.current;
     if (!element) return;
     const update = () => {
-      const height = (element.clientHeight - 5 * 6) / 6;
-      if (height > 0) element.style.setProperty("--key-h", `${height.toFixed(1)}px`);
+      // 主键区 15 个单位宽，单位宽 = 一行的高度：按键横竖一样长。
+      const main = element.querySelector<HTMLElement>(".kb-main");
+      if (!main) return;
+      const unit = (main.clientWidth - 14 * 6) / 15;
+      if (unit > 0) element.style.setProperty("--key-h", `${unit.toFixed(1)}px`);
     };
     update();
     const observer = new ResizeObserver(update);
