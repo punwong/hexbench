@@ -71,7 +71,6 @@ const mod = (label: string, modifier: Modifier, units = 1): KeyDef => ({
 });
 const letter = (char: string): KeyDef => key(char, char.toUpperCase().charCodeAt(0));
 
-const ok = (label: string, units = 1): KeyDef => key(label, 0, units);
 
 /** 主键区：和微软屏幕键盘一样的分区，只是不画边框、只用底色分层。 */
 const mainRows: Row[] = [
@@ -89,6 +88,8 @@ const mainRows: Row[] = [
     key("F10", VK.f1 + 9),
     key("F11", VK.f1 + 10),
     key("F12", VK.f1 + 11),
+    key("PrtSc", 0x2c),
+    key("Del", VK.del),
   ],
   [
     key("`", 0xc0),
@@ -158,16 +159,22 @@ const mainRows: Row[] = [
     key("Space", VK.space, 6.25),
     mod("Alt", "alt", 1.25),
     mod("Ctrl", "ctrl", 1.25),
-    mod("Win", "win", 1.25),
   ],
 ];
 
-const navRows: Row[] = [
-  [key("Ins", VK.ins), key("Home", VK.home), key("PgUp", VK.pgup)],
-  [key("Del", VK.del), key("End", VK.end), key("PgDn", VK.pgdn)],
-  [ok(""), key("↑", VK.up), ok("")],
-  [key("←", VK.left), key("↓", VK.down), key("→", VK.right)],
+/** 笔记本最下面一行：方向键挤在右侧，紧挨着数字小键盘。 */
+const arrowRow: Row = [
+  mod("Ctrl", "ctrl", 1.25),
+  mod("Win", "win", 1.25),
+  mod("Alt", "alt", 1.25),
+  key("Space", VK.space, 6.25),
+  mod("Alt", "alt", 1.25),
+  mod("Ctrl", "ctrl", 1.25),
+  key("←", VK.left),
+  key("↑", VK.up),
+  key("→", VK.right),
 ];
+
 
 /** 数字小键盘：用网格摆，`+` 和 `Enter` 各占两行、`0` 占两列。 */
 const numpad: Record<string, KeyDef> = {
@@ -481,7 +488,7 @@ function Keyboard() {
       </div>
       <div className="kb-body" ref={bodyRef}>
         <div className="kb-main">
-          {mainRows.map((row, index) => (
+          {[...mainRows.slice(0, -1), arrowRow].map((row, index) => (
             <div className="kb-row" key={index}>
               {row.map((def, position) => {
                 const state = def.modifier ? mods[def.modifier] : "off";
@@ -494,15 +501,6 @@ function Keyboard() {
                   />
                 );
               })}
-            </div>
-          ))}
-        </div>
-        <div className="kb-nav">
-          {navRows.map((row, index) => (
-            <div className="kb-row" key={index}>
-              {row.map((def, position) => (
-                <Key key={position} def={def} state="off" onPress={press} />
-              ))}
             </div>
           ))}
         </div>
