@@ -473,16 +473,6 @@ function Keyboard() {
             ))}
         </div>
         <div className="kb-tools">
-          <span className="kb-leds" title="NumLock / CapsLock / ScrollLock">
-            {(["NUM", "CAPS", "SCR"] as const).map((label, index) => (
-              <span
-                key={label}
-                className={`kb-led${locks[index] ? " kb-led-on" : ""}`}
-              >
-                {label}
-              </span>
-            ))}
-          </span>
           <span className="kb-hint">{hotkey ? `${hotkey} 收起` : ""}</span>
           <button type="button" className="kb-close" onClick={() => void invoke("keyboard_hide")}>
             收起
@@ -516,6 +506,17 @@ function Keyboard() {
             </div>
           ))}
         </div>
+        <div className="kb-side-right">
+          <div className="kb-leds" title="NumLock / CapsLock / ScrollLock">
+            {(["NUM", "CAPS", "SCR"] as const).map((label, index) => (
+              <span
+                key={label}
+                className={`kb-led${locks[index] ? " kb-led-on" : ""}`}
+              >
+                {label}
+              </span>
+            ))}
+          </div>
         {showNumpad && (
         <div className="kb-numpad">
           {Object.entries(numpad).map(([area, def]) => (
@@ -534,6 +535,7 @@ function Keyboard() {
           ))}
         </div>
         )}
+        </div>
       </div>
     </div>
   );

@@ -275,10 +275,20 @@ body {
 }
 
 /* 三颗锁定指示灯：亮起来是深色，和真实键盘上的小灯一致。 */
+.kb-side-right {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+/* 三颗灯占主键区第一行的高度，就落在数字小键盘正上方。 */
 .kb-leds {
   display: flex;
+  align-items: center;
+  justify-content: flex-end;
   gap: 4px;
-  margin-right: 4px;
+  height: var(--key-h);
 }
 
 .kb-led {
