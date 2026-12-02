@@ -1370,11 +1370,40 @@ fn reveal_keyboard(app: &AppHandle, window: &tauri::WebviewWindow) {
     match window.hwnd() {
         Ok(hwnd) => {
             hexbench_core::sys::set_no_activate(hwnd.0 as isize, true);
-            hexbench_core::sys::show_window_no_activate(hwnd.0 as isize);
+            // 先走 Tauri 的 show()：不然 tao 的可见性缓存还是「隐藏」，
+            // 之后它自己的 hide() 会以为没事可做（键盘是用 Win32 的
+            // SW_SHOWNOACTIVATE 显示的，两边状态会分叉）。
+            let _ = window.show();
+            if !keyboard_visible(window) {
+                hexbench_core::sys::show_window_no_activate(hwnd.0 as isize);
+            }
         }
         Err(error) => log::warn!("keyboard: no hwnd: {error}"),
     }
     log::info!("keyboard: shown");
+}
+
+/// 键盘窗口现在是不是真的看得见。
+///
+/// 不能问 Tauri：键盘是用 Win32 的 SW_SHOWNOACTIVATE 显示、SW_HIDE 收起的，
+/// tao 自己的可见性缓存不跟着变，问它会一直说「隐藏着」，于是快捷键永远
+/// 只会「再显示一次」、收起按钮也收不掉。
+fn keyboard_visible(window: &tauri::WebviewWindow) -> bool {
+    window
+        .hwnd()
+        .map(|hwnd| hexbench_core::sys::window_visible(hwnd.0 as isize))
+        .unwrap_or(false)
+}
+
+fn hide_keyboard_window(window: &tauri::WebviewWindow) {
+    let _ = window.hide();
+    if keyboard_visible(window) {
+        if let Ok(hwnd) = window.hwnd() {
+            hexbench_core::sys::hide_window(hwnd.0 as isize);
+        }
+        log::warn!("keyboard: hide() 没生效，直接纠正窗口显示状态");
+    }
+    log::info!("keyboard: hidden");
 }
 
 fn toggle_keyboard(app: &AppHandle) {
@@ -1382,9 +1411,8 @@ fn toggle_keyboard(app: &AppHandle) {
         return;
     }
     if let Some(window) = app.get_webview_window(KEYBOARD_LABEL) {
-        if window.is_visible().unwrap_or(false) {
-            let _ = window.hide();
-            log::info!("keyboard: hidden");
+        if keyboard_visible(&window) {
+            hide_keyboard_window(&window);
             return;
         }
         reveal_keyboard(app, &window);
@@ -1401,7 +1429,7 @@ fn toggle_keyboard(app: &AppHandle) {
 
 fn hide_keyboard(app: &AppHandle) {
     if let Some(window) = app.get_webview_window(KEYBOARD_LABEL) {
-        let _ = window.hide();
+        hide_keyboard_window(&window);
     }
 }
 
@@ -1459,7 +1487,10 @@ fn show_keyboard_icon(app: &AppHandle) {
         let _ = window.set_position(tauri::PhysicalPosition::new(x, y));
         if let Ok(hwnd) = window.hwnd() {
             hexbench_core::sys::set_no_activate(hwnd.0 as isize, true);
-            hexbench_core::sys::show_window_no_activate(hwnd.0 as isize);
+            let _ = window.show();
+            if !keyboard_visible(&window) {
+                hexbench_core::sys::show_window_no_activate(hwnd.0 as isize);
+            }
         } else {
             let _ = window.show();
         }
@@ -1472,7 +1503,10 @@ fn show_keyboard_icon(app: &AppHandle) {
             let _ = window.set_position(tauri::PhysicalPosition::new(x, y));
             if let Ok(hwnd) = window.hwnd() {
                 hexbench_core::sys::set_no_activate(hwnd.0 as isize, true);
-                hexbench_core::sys::show_window_no_activate(hwnd.0 as isize);
+                let _ = window.show();
+                if !keyboard_visible(&window) {
+                    hexbench_core::sys::show_window_no_activate(hwnd.0 as isize);
+                }
             }
         }
     });
@@ -1481,6 +1515,11 @@ fn show_keyboard_icon(app: &AppHandle) {
 fn hide_keyboard_icon(app: &AppHandle) {
     if let Some(window) = app.get_webview_window(KEYBOARD_ICON_LABEL) {
         let _ = window.hide();
+        if keyboard_visible(&window) {
+            if let Ok(hwnd) = window.hwnd() {
+                hexbench_core::sys::hide_window(hwnd.0 as isize);
+            }
+        }
     }
 }
 
