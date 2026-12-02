@@ -64,6 +64,8 @@ pub struct Config {
     pub notes: NotesSettings,
     /// 桌面格子：桌面上的文件夹小组件。
     pub desktop: DesktopSettings,
+    /// 显示器方案：按屏幕组合记住的边缘设置 + 格子布局。
+    pub profiles: ProfileSettings,
     pub sync: SyncSettings,
     pub updates: UpdateSettings,
     pub ui: UiSettings,
@@ -80,6 +82,7 @@ impl Default for Config {
             launcher: LauncherSettings::default(),
             notes: NotesSettings::default(),
             desktop: DesktopSettings::default(),
+            profiles: ProfileSettings::default(),
             sync: SyncSettings::default(),
             updates: UpdateSettings::default(),
             ui: UiSettings::default(),
@@ -731,6 +734,102 @@ impl Default for GuardSettings {
     }
 }
 
+/// 一套「显示器方案」：按屏幕组合记下的边缘设置和格子布局。
+///
+/// 换屏幕组合（插拔显示器、接上 / 关掉虚拟屏）时按指纹匹配：匹配到就套用，
+/// 没见过就把当时的布局记成一套新的（见 `Config::profiles`）。
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct DisplayProfile {
+    pub id: String,
+    pub name: String,
+    /// 屏幕组合指纹（`display_signature`）：不含 DISPLAY 编号，插拔 / 重启都稳定。
+    pub signature: String,
+    /// 设置页显示用的屏幕摘要。
+    pub summary: String,
+    /// 这套方案下的边缘触发设置。
+    pub trigger: TriggerSettings,
+    /// 每个格子的显示器与矩形（按格子 id 配对）。
+    pub fences: Vec<FenceLayout>,
+}
+
+/// 方案里记的一格位置。
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct FenceLayout {
+    pub id: String,
+    pub monitor: String,
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
+    pub pixel_x: i32,
+    pub pixel_y: i32,
+    pub pixel_w: i32,
+    pub pixel_h: i32,
+    pub rolled: bool,
+    pub visible: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct ProfileSettings {
+    /// 屏幕组合一变就切到对应方案。
+    pub auto_switch: bool,
+    /// 当前生效的方案 id；空 = 还没建过。
+    pub active: String,
+    pub items: Vec<DisplayProfile>,
+}
+
+impl Default for ProfileSettings {
+    fn default() -> Self {
+        Self {
+            auto_switch: true,
+            active: String::new(),
+            items: Vec::new(),
+        }
+    }
+}
+
+/// 屏幕组合的指纹：每块屏的「完整矩形 + 是否主屏」，按位置排序后拼起来。
+///
+/// 故意不用 `\\.\DISPLAY1` 这种编号：插拔、重启之后编号会变，但物理布局没变；
+/// 虚拟屏接上 / 卸下时布局会变，正好得到不同的指纹。
+pub fn display_signature(monitors: &[crate::model::Monitor]) -> String {
+    let mut parts: Vec<String> = monitors
+        .iter()
+        .map(|monitor| {
+            format!(
+                "{}{},{},{}x{}",
+                if monitor.primary { "*" } else { "" },
+                monitor.rect.left,
+                monitor.rect.top,
+                monitor.rect.width(),
+                monitor.rect.height()
+            )
+        })
+        .collect();
+    parts.sort();
+    parts.join("|")
+}
+
+/// 给人看的摘要，例如「3440×1440 主屏 · 1080×1920」。
+pub fn display_summary(monitors: &[crate::model::Monitor]) -> String {
+    let mut parts: Vec<String> = monitors
+        .iter()
+        .map(|monitor| {
+            format!(
+                "{}×{}{}",
+                monitor.rect.width(),
+                monitor.rect.height(),
+                if monitor.primary { " 主屏" } else { "" }
+            )
+        })
+        .collect();
+    parts.sort();
+    parts.join(" · ")
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct UiSettings {
@@ -901,6 +1000,43 @@ pub fn save(path: &Path, config: &Config) -> io::Result<()> {
     }
     fs::rename(&tmp, path)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod display_profile_tests {
+    use super::*;
+    use crate::model::{Monitor, Rect};
+
+    fn monitor(left: i32, top: i32, width: i32, height: i32, primary: bool) -> Monitor {
+        Monitor {
+            rect: Rect::new(left, top, left + width, top + height),
+            work: Rect::new(left, top, left + width, top + height),
+            primary,
+            device: r"\\.\DISPLAY1".to_string(),
+        }
+    }
+
+    #[test]
+    fn signature_ignores_order_and_device_names() {
+        let a = [monitor(0, 0, 3440, 1440, true), monitor(-1080, -232, 1080, 1920, false)];
+        let mut b = a.clone();
+        b.reverse();
+        // 设备名不同、顺序不同，指纹应该一样：插拔 / 重启后编号会变。
+        for monitor in &mut b {
+            monitor.device = r"\\.\DISPLAY9".to_string();
+        }
+        assert_eq!(display_signature(&a), display_signature(&b));
+    }
+
+    #[test]
+    fn signature_changes_with_the_setup() {
+        let single = [monitor(0, 0, 3440, 1440, true)];
+        let with_second = [monitor(0, 0, 3440, 1440, true), monitor(-1080, -232, 1080, 1920, false)];
+        // 接上 / 关掉虚拟屏：布局不同，指纹必须不同，否则不会切方案。
+        assert_ne!(display_signature(&single), display_signature(&with_second));
+        assert!(display_summary(&single).contains("3440×1440"));
+        assert!(display_summary(&single).contains("主屏"));
+    }
 }
 
 #[cfg(test)]

@@ -880,6 +880,8 @@ fn sync_pull(app: AppHandle, state: State<'_, AppState>) -> Result<String, Strin
         hexbench_core::config::merge_desktop_from_sync(&mut remote.desktop, &shared.config.desktop);
         remote.desktop.enabled = shared.config.desktop.enabled;
         remote.desktop.keep_on_show_desktop = shared.config.desktop.keep_on_show_desktop;
+        // 显示器方案跟这台机器的屏幕走，不跟着同步走。
+        remote.profiles = shared.config.profiles.clone();
         shared.config = remote.clone();
         remote
     };
@@ -6163,6 +6165,249 @@ fn native_refresh(app: &AppHandle, id: &str) {
     }
 }
 
+// ---------------------------------------------------------------- 显示器方案
+
+/// 把当前布局记成一套显示器方案（不动当前设置）。
+fn capture_display_profile(
+    app: &AppHandle,
+    signature: &str,
+    summary: &str,
+    name: Option<String>,
+) -> hexbench_core::config::DisplayProfile {
+    let state = app.state::<AppState>();
+    let shared = state
+        .shared
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let number = shared.config.profiles.items.len() + 1;
+    let fences = shared
+        .config
+        .desktop
+        .fences
+        .iter()
+        .map(|fence| hexbench_core::config::FenceLayout {
+            id: fence.id.clone(),
+            monitor: fence.monitor.clone(),
+            x: fence.x,
+            y: fence.y,
+            w: fence.w,
+            h: fence.h,
+            pixel_x: fence.pixel_x,
+            pixel_y: fence.pixel_y,
+            pixel_w: fence.pixel_w,
+            pixel_h: fence.pixel_h,
+            rolled: fence.rolled,
+            visible: fence.visible,
+        })
+        .collect();
+    hexbench_core::config::DisplayProfile {
+        id: format!("p{}", now_millis()),
+        name: name.unwrap_or_else(|| format!("方案 {number}")),
+        signature: signature.to_string(),
+        summary: summary.to_string(),
+        trigger: shared.config.trigger.clone(),
+        fences,
+    }
+}
+
+/// 套用一套方案：边缘设置 + 每个格子的显示器与矩形。
+fn apply_display_profile(app: &AppHandle, id: &str) -> bool {
+    let state = app.state::<AppState>();
+    let profile = {
+        let shared = state
+            .shared
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        shared
+            .config
+            .profiles
+            .items
+            .iter()
+            .find(|profile| profile.id == id)
+            .cloned()
+    };
+    let Some(profile) = profile else {
+        return false;
+    };
+    let config = {
+        let mut shared = state
+            .shared
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        shared.config.trigger = profile.trigger.clone();
+        for layout in &profile.fences {
+            if let Some(fence) = shared
+                .config
+                .desktop
+                .fences
+                .iter_mut()
+                .find(|fence| fence.id == layout.id)
+            {
+                fence.monitor = layout.monitor.clone();
+                fence.x = layout.x;
+                fence.y = layout.y;
+                fence.w = layout.w;
+                fence.h = layout.h;
+                fence.pixel_x = layout.pixel_x;
+                fence.pixel_y = layout.pixel_y;
+                fence.pixel_w = layout.pixel_w;
+                fence.pixel_h = layout.pixel_h;
+                fence.rolled = layout.rolled;
+                fence.visible = layout.visible;
+            }
+        }
+        shared.config.profiles.active = profile.id.clone();
+        shared.config.clone()
+    };
+    if let Err(error) = config::save(&state.config_path, &config) {
+        log::warn!("profile: save failed: {error}");
+    }
+    apply_fence_windows(app);
+    let _ = app.emit("config-changed", ());
+    log::info!("profile: applied {} ({})", profile.name, profile.summary);
+    true
+}
+
+/// 屏幕组合变了：按指纹切到对应方案；没见过的组合就把当前布局记成一套新方案。
+fn sync_display_profile(app: &AppHandle, monitors: &[hexbench_core::model::Monitor]) {
+    let signature = hexbench_core::config::display_signature(monitors);
+    let summary = hexbench_core::config::display_summary(monitors);
+    let state = app.state::<AppState>();
+    let (auto, active, matching) = {
+        let shared = state
+            .shared
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        (
+            shared.config.profiles.auto_switch,
+            shared.config.profiles.active.clone(),
+            shared
+                .config
+                .profiles
+                .items
+                .iter()
+                .find(|profile| profile.signature == signature)
+                .map(|profile| profile.id.clone()),
+        )
+    };
+    if !auto {
+        return;
+    }
+    if let Some(id) = matching {
+        if id != active {
+            apply_display_profile(app, &id);
+        }
+        return;
+    }
+    // 没见过的组合：把现在的布局记下来，作为这套屏幕的方案并设为当前。
+    let profile = capture_display_profile(app, &signature, &summary, None);
+    let config = {
+        let mut shared = state
+            .shared
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        shared.config.profiles.items.push(profile.clone());
+        shared.config.profiles.active = profile.id.clone();
+        shared.config.clone()
+    };
+    if let Err(error) = config::save(&state.config_path, &config) {
+        log::warn!("profile: save failed: {error}");
+    }
+    let _ = app.emit("config-changed", ());
+    log::info!(
+        "profile: new display set {} -> {} ({})",
+        summary,
+        profile.name,
+        signature
+    );
+}
+
+/// 把当前布局存成一套新方案（设置页的「保存当前布局」）。
+#[tauri::command(async)]
+fn profile_capture(
+    name: Option<String>,
+    app: AppHandle,
+) -> Result<hexbench_core::config::DisplayProfile, String> {
+    let monitors = hexbench_core::sys::enumerate_monitors();
+    let signature = hexbench_core::config::display_signature(&monitors);
+    let summary = hexbench_core::config::display_summary(&monitors);
+    let profile = capture_display_profile(&app, &signature, &summary, name);
+    let state = app.state::<AppState>();
+    let config = {
+        let mut shared = state
+            .shared
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        shared.config.profiles.items.push(profile.clone());
+        shared.config.profiles.active = profile.id.clone();
+        shared.config.clone()
+    };
+    config::save(&state.config_path, &config).map_err(|error| error.to_string())?;
+    let _ = app.emit("config-changed", ());
+    Ok(profile)
+}
+
+#[tauri::command(async)]
+fn profile_apply(id: String, app: AppHandle) -> Result<(), String> {
+    if apply_display_profile(&app, &id) {
+        Ok(())
+    } else {
+        Err("这个方案已经不存在了".to_string())
+    }
+}
+
+#[tauri::command(async)]
+fn profile_delete(id: String, app: AppHandle) -> Result<(), String> {
+    let state = app.state::<AppState>();
+    let config = {
+        let mut shared = state
+            .shared
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        shared
+            .config
+            .profiles
+            .items
+            .retain(|profile| profile.id != id);
+        if shared.config.profiles.active == id {
+            shared.config.profiles.active.clear();
+        }
+        shared.config.clone()
+    };
+    config::save(&state.config_path, &config).map_err(|error| error.to_string())?;
+    let _ = app.emit("config-changed", ());
+    Ok(())
+}
+
+#[tauri::command(async)]
+fn profile_rename(id: String, name: String, app: AppHandle) -> Result<(), String> {
+    let name = name.trim().to_string();
+    if name.is_empty() {
+        return Err("名字不能为空".to_string());
+    }
+    let state = app.state::<AppState>();
+    let config = {
+        let mut shared = state
+            .shared
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let Some(profile) = shared
+            .config
+            .profiles
+            .items
+            .iter_mut()
+            .find(|profile| profile.id == id)
+        else {
+            return Err("这个方案已经不存在了".to_string());
+        };
+        profile.name = name;
+        shared.config.clone()
+    };
+    config::save(&state.config_path, &config).map_err(|error| error.to_string())?;
+    let _ = app.emit("config-changed", ());
+    Ok(())
+}
+
 /// 让实际窗口和配置对上：开关关了 / 隐藏 / 删除的收起，其余的原样留着。
 fn apply_fence_windows(app: &AppHandle) {
     let desktop = desktop_snapshot(app);
@@ -6341,6 +6586,9 @@ fn spawn_fence_manager(app: AppHandle) {
         apply_fence_windows(&app);
         let mut signature = fence_signature(&app, &desktop_snapshot(&app));
         let mut monitors = monitor_signature();
+        // 启动时也过一遍：第一次跑就把当前这套屏幕记成第一套方案；之后每次启动
+        // 如果屏幕组合和「当前方案」对不上，这里会切过去（或为它新建一套）。
+        sync_display_profile(&app, &hexbench_core::sys::enumerate_monitors());
         // Win+D 是否还按着：跨轮询保持，不然每一秒都会「重新发现」一次。
         let mut show_desktop = false;
         loop {
@@ -6349,8 +6597,13 @@ fn spawn_fence_manager(app: AppHandle) {
             let next = fence_signature(&app, &desktop);
             let next_monitors = monitor_signature();
             if next != signature || next_monitors != monitors {
+                let monitors_changed = next_monitors != monitors;
                 signature = next;
                 monitors = next_monitors;
+                if monitors_changed {
+                    // 先按屏幕组合切方案，再按（可能刚换过的）配置排格子。
+                    sync_display_profile(&app, &hexbench_core::sys::enumerate_monitors());
+                }
                 apply_fence_windows(&app);
             }
             if desktop.enabled {
@@ -8605,6 +8858,10 @@ pub fn run() {
             launcher_items,
             launcher_items_stream,
             launcher_pick_folder,
+    profile_capture,
+    profile_apply,
+    profile_delete,
+    profile_rename,
             launcher_open,
             launcher_begin_drag,
             launcher_context_menu,

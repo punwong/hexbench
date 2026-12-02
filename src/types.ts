@@ -34,6 +34,41 @@ export interface MetaSettings {
   deviceId: string;
 }
 
+export interface FenceLayout {
+  id: string;
+  monitor: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  pixelX: number;
+  pixelY: number;
+  pixelW: number;
+  pixelH: number;
+  rolled: boolean;
+  visible: boolean;
+}
+
+/** 一套显示器方案：按屏幕组合记下的边缘设置和格子布局 */
+export interface DisplayProfile {
+  id: string;
+  name: string;
+  /** 屏幕组合指纹（不含 DISPLAY 编号，插拔/重启稳定） */
+  signature: string;
+  /** 设置页显示的屏幕摘要，如「3440×1440 主屏」 */
+  summary: string;
+  trigger: TriggerSettings;
+  fences: FenceLayout[];
+}
+
+export interface ProfileSettings {
+  /** 屏幕组合一变就切到对应方案 */
+  autoSwitch: boolean;
+  /** 当前生效的方案 id */
+  active: string;
+  items: DisplayProfile[];
+}
+
 export interface Config {
   enabled: boolean;
   trigger: TriggerSettings;
@@ -44,6 +79,7 @@ export interface Config {
   notes: NotesSettings;
   /** 桌面格子：桌面上的文件夹小组件 */
   desktop: DesktopSettings;
+  profiles: ProfileSettings;
   sync: SyncSettings;
   updates: UpdateSettings;
   ui: UiSettings;

@@ -350,6 +350,7 @@ export default function App() {
       notes: { ...current.notes, ...patch.notes },
       // 桌面格子整段也要展开合并：漏了这一行，每次保存都会把 desktop 丢掉。
       desktop: { ...current.desktop, ...patch.desktop },
+      profiles: { ...current.profiles, ...patch.profiles },
       updates: { ...current.updates, ...patch.updates },
       ui: { ...current.ui, ...patch.ui },
     };
