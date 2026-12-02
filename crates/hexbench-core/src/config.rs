@@ -879,6 +879,8 @@ pub struct KeyboardSettings {
     pub numpad: bool,
     /// 设置里录好的组合键方案：键盘顶部会显示成按钮，点一下直接发送。
     pub macros: Vec<KeyboardMacro>,
+    /// 键盘宽度占工作区的百分比；高度按内容算，宽高比固定。
+    pub size_percent: u32,
 }
 
 impl Default for KeyboardSettings {
@@ -891,6 +893,7 @@ impl Default for KeyboardSettings {
             icon_y: -1,
             numpad: true,
             macros: Vec::new(),
+            size_percent: 65,
         }
     }
 }

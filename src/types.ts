@@ -96,6 +96,8 @@ export interface KeyboardSettings {
   numpad: boolean;
   /** 设置里录好的组合键方案 */
   macros: KeyboardMacro[];
+  /** 键盘宽度占工作区的百分比（高度按比例推） */
+  sizePercent: number;
 }
 
 export interface Config {

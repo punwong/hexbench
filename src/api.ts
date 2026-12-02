@@ -71,6 +71,7 @@ const demoConfig: Config = {
     iconY: -1,
     numpad: true,
     macros: [],
+    sizePercent: 65,
   },
   desktop: {
     enabled: false,
