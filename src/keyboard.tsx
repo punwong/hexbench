@@ -351,7 +351,9 @@ function Keyboard() {
       // 主键区 15 个单位宽，单位宽 = 一行的高度：按键横竖一样长。
       const main = element.querySelector<HTMLElement>(".kb-main");
       if (!main) return;
-      const unit = (main.clientWidth - 14 * 6) / 15;
+      const byWidth = (main.clientWidth - 14 * 6) / 15;
+      const byHeight = (element.clientHeight - 5 * 6) / 6;
+      const unit = Math.min(byWidth, byHeight);
       if (unit > 0) element.style.setProperty("--key-h", `${unit.toFixed(1)}px`);
     };
     update();
