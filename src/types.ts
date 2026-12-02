@@ -69,6 +69,20 @@ export interface ProfileSettings {
   items: DisplayProfile[];
 }
 
+/** 虚拟键盘：热键呼出的全尺寸软键盘 */
+export interface KeyboardSettings {
+  enabled: boolean;
+  /** 呼出 / 收起的快捷键，默认 Alt+2 */
+  hotkey: string;
+  /** 桌面上放一个可以拖动的悬浮图标 */
+  floatingIcon: boolean;
+  /** 悬浮图标的位置（物理像素），-1 表示用默认右下角 */
+  iconX: number;
+  iconY: number;
+  /** 右侧带数字小键盘 */
+  numpad: boolean;
+}
+
 export interface Config {
   enabled: boolean;
   trigger: TriggerSettings;
@@ -80,6 +94,7 @@ export interface Config {
   /** 桌面格子：桌面上的文件夹小组件 */
   desktop: DesktopSettings;
   profiles: ProfileSettings;
+  keyboard: KeyboardSettings;
   sync: SyncSettings;
   updates: UpdateSettings;
   ui: UiSettings;

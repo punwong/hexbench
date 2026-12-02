@@ -38,6 +38,7 @@ import {
   GeneralPage,
   GesturePage,
   HotkeysPage,
+  KeyboardPage,
   Overview,
 } from "./pages";
 import type { Patch } from "./pages";
@@ -48,6 +49,7 @@ type Page =
   | "edge"
   | "launcher"
   | "desktop"
+  | "keyboard"
   | "gestures"
   | "hotkeys"
   | "general"
@@ -69,6 +71,7 @@ const TITLES: Record<Page, { title: string; subtitle: string }> = {
   edge: { title: "边缘桌面", subtitle: "触发位置、时序与防误触" },
   launcher: { title: "快捷面板", subtitle: "找文件、搬文件、写便签" },
   desktop: { title: "桌面格子", subtitle: "把文件夹钉在桌面上" },
+  keyboard: { title: "虚拟键盘", subtitle: "热键呼出的全尺寸软键盘" },
   gestures: {
     title: "手势",
     subtitle: "在文件区按住右键滑动",
@@ -351,6 +354,7 @@ export default function App() {
       // 桌面格子整段也要展开合并：漏了这一行，每次保存都会把 desktop 丢掉。
       desktop: { ...current.desktop, ...patch.desktop },
       profiles: { ...current.profiles, ...patch.profiles },
+      keyboard: { ...current.keyboard, ...patch.keyboard },
       updates: { ...current.updates, ...patch.updates },
       ui: { ...current.ui, ...patch.ui },
     };
@@ -423,9 +427,14 @@ export default function App() {
         : "已关闭"
     : "加载中";
   const statusClass = snap?.paused ? "warn" : config?.enabled ? "ok" : "";
-  // 概览列出三个工具，状态就别只报边缘那一个。
+  // 概览列出四个工具，状态就别只报边缘那一个。
   const enabledTools = config
-    ? [config.enabled, config.launcher.enabled, config.desktop.enabled].filter(Boolean).length
+    ? [
+        config.enabled,
+        config.launcher.enabled,
+        config.desktop.enabled,
+        config.keyboard.enabled,
+      ].filter(Boolean).length
     : 0;
 
   const showOnboarding = snap !== null && config !== null && !config.ui.onboarded;
@@ -453,6 +462,7 @@ export default function App() {
           <NavItem page="launcher" current={page} onClick={setPage} icon={<Rocket size={16} />} label="快捷面板" />
           <NavItem page="edge" current={page} onClick={setPage} icon={<Crosshair size={16} />} label="边缘桌面" />
           <NavItem page="desktop" current={page} onClick={setPage} icon={<LayoutGrid size={16} />} label="桌面格子" />
+          <NavItem page="keyboard" current={page} onClick={setPage} icon={<Keyboard size={16} />} label="虚拟键盘" />
         </div>
 
         <div className="nav-group">
@@ -524,8 +534,8 @@ export default function App() {
             )}
             {page === "overview" ? (
               <div className="status" title="三个工具当前的启用情况">
-                <i className={`dot ${enabledTools === 3 ? "ok" : ""}`} />
-                {enabledTools} / 3 个工具已启用
+                <i className={`dot ${enabledTools === 4 ? "ok" : ""}`} />
+                {enabledTools} / 4 个工具已启用
               </div>
             ) : page === "edge" ? (
               <div className="status" title="边缘切换引擎的状态">
@@ -552,6 +562,8 @@ export default function App() {
               void showTriggerOverlay().catch((reason) => setError(String(reason)));
             }}
           />
+        ) : page === "keyboard" ? (
+          <KeyboardPage config={config} update={update} snap={snap} />
         ) : page === "launcher" ? (
           <LauncherPage
             config={config}

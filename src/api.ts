@@ -56,6 +56,14 @@ const demoConfig: Config = {
       gestures: { enabled: true, invertDirection: false, triggerDistance: 80, showTrail: true },
     },
   profiles: { autoSwitch: true, active: "", items: [] },
+  keyboard: {
+    enabled: true,
+    hotkey: "Alt+2",
+    floatingIcon: false,
+    iconX: -1,
+    iconY: -1,
+    numpad: true,
+  },
   desktop: {
     enabled: false,
     keepOnShowDesktop: true,
@@ -171,6 +179,15 @@ export async function setAutostart(enabled: boolean): Promise<void> {
     return;
   }
   await invoke("set_autostart", { enabled });
+}
+
+export async function keyboardToggle(): Promise<void> {
+  return invoke("keyboard_toggle");
+}
+
+/** 设置里切换悬浮图标：显示 / 隐藏那个小窗。 */
+export async function keyboardIconSet(visible: boolean): Promise<void> {
+  return invoke("keyboard_icon_set", { visible });
 }
 
 export async function profileCapture(name?: string): Promise<DisplayProfile> {

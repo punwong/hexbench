@@ -399,12 +399,13 @@ fn set_paused(paused: bool, app: AppHandle, state: State<'_, AppState>) {
 /// Shortcuts are declared in one place (`config.hotkeys`) and dispatched here,
 /// so adding a tool cannot create a second, conflicting registration.
 fn register_hotkeys(app: &AppHandle) {
-    let (pause, launcher) = {
+    let (pause, launcher, keyboard) = {
         let state = app.state::<AppState>();
         let shared = state.shared.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         (
             shared.config.hotkeys.pause.clone(),
             shared.config.hotkeys.launcher.clone(),
+            shared.config.keyboard.hotkey.clone(),
         )
     };
 
@@ -412,7 +413,11 @@ fn register_hotkeys(app: &AppHandle) {
     let _ = manager.unregister_all();
 
     let mut error = None;
-    for (label, combo) in [("暂停 / 继续", &pause), ("呼出面板", &launcher)] {
+    for (label, combo) in [
+        ("暂停 / 继续", &pause),
+        ("呼出面板", &launcher),
+        ("虚拟键盘", &keyboard),
+    ] {
         if combo.trim().is_empty() {
             continue;
         }
@@ -1280,6 +1285,260 @@ fn check_update_if_stale(app: &AppHandle) {
     thread::spawn(move || {
         let _ = tauri::async_runtime::block_on(update_check(handle));
     });
+}
+
+// ---------------------------------------------------------------- 虚拟键盘
+
+const KEYBOARD_LABEL: &str = "keyboard";
+const KEYBOARD_ICON_LABEL: &str = "keyboard-icon";
+/// 键盘窗口的逻辑尺寸；右下角留一行给关闭按钮。
+const KEYBOARD_SIZE: (f64, f64) = (980.0, 340.0);
+// 系统对窗口有最小宽度（约 136 逻辑像素），小方块的图标会被拉宽成一条，
+// 所以干脆做成 136×44 的胶囊按钮。
+const KEYBOARD_ICON_SIZE: (f64, f64) = (136.0, 44.0);
+
+fn keyboard_settings(app: &AppHandle) -> hexbench_core::config::KeyboardSettings {
+    let state = app.state::<AppState>();
+    let shared = state
+        .shared
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    shared.config.keyboard.clone()
+}
+
+fn build_keyboard_window(app: &AppHandle) -> Option<tauri::WebviewWindow> {
+    // 关掉重开时 label 可能还挂在旧 WebView 上：不先清掉，重建会报「已存在」。
+    if let Some(stale) = app.get_webview(KEYBOARD_LABEL) {
+        let _ = stale.close();
+    }
+    let built = WebviewWindowBuilder::new(
+        app,
+        KEYBOARD_LABEL,
+        WebviewUrl::App("keyboard.html".into()),
+    )
+    .title("HexBench 虚拟键盘")
+    .additional_browser_args(WEBVIEW_ARGS)
+    .inner_size(KEYBOARD_SIZE.0, KEYBOARD_SIZE.1)
+    .decorations(false)
+    .resizable(false)
+    .zoom_hotkeys_enabled(false)
+    .transparent(false)
+    .shadow(false)
+    .always_on_top(true)
+    .skip_taskbar(true)
+    .focused(false)
+    .visible(false)
+    .build()
+    .map_err(|error| log::warn!("keyboard: build failed: {error}"))
+    .ok();
+    if let Some(window) = &built {
+        if let Ok(hwnd) = window.hwnd() {
+            hexbench_core::sys::round_window_corners(hwnd.0 as isize);
+        }
+    }
+    built
+}
+
+/// 把键盘摆到光标所在屏幕的底部中间，并且「出现时不抢焦点」——
+/// 点了键要送到用户原来那个窗口里，抢走焦点就全废了。
+fn reveal_keyboard(app: &AppHandle, window: &tauri::WebviewWindow) {
+    let (cursor_x, cursor_y) = hexbench_core::sys::cursor_position();
+    let scale = scale_at_cursor(app);
+    if let Some((left, top, right, bottom)) = hexbench_core::sys::work_area_at(cursor_x, cursor_y) {
+        let width = (KEYBOARD_SIZE.0 * scale).round() as i32;
+        let height = (KEYBOARD_SIZE.1 * scale).round() as i32;
+        let x = left + ((right - left) - width) / 2;
+        let y = bottom - height - (16.0 * scale).round() as i32;
+        let _ = window.set_position(tauri::PhysicalPosition::new(x, y));
+        let _ = top;
+    }
+    match window.hwnd() {
+        Ok(hwnd) => {
+            hexbench_core::sys::set_no_activate(hwnd.0 as isize, true);
+            hexbench_core::sys::show_window_no_activate(hwnd.0 as isize);
+        }
+        Err(error) => log::warn!("keyboard: no hwnd: {error}"),
+    }
+    log::info!("keyboard: shown");
+}
+
+fn toggle_keyboard(app: &AppHandle) {
+    if !keyboard_settings(app).enabled {
+        return;
+    }
+    if let Some(window) = app.get_webview_window(KEYBOARD_LABEL) {
+        if window.is_visible().unwrap_or(false) {
+            let _ = window.hide();
+            log::info!("keyboard: hidden");
+            return;
+        }
+        reveal_keyboard(app, &window);
+        return;
+    }
+    // 建 WebView 会重入事件循环：放到工作线程，建好再显示。
+    let handle = app.clone();
+    thread::spawn(move || {
+        if let Some(window) = build_keyboard_window(&handle) {
+            reveal_keyboard(&handle, &window);
+        }
+    });
+}
+
+fn hide_keyboard(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window(KEYBOARD_LABEL) {
+        let _ = window.hide();
+    }
+}
+
+/// 悬浮图标：一个 44×44 的小窗，点一下呼出键盘，拖着可以换位置。
+fn build_keyboard_icon(app: &AppHandle) -> Option<tauri::WebviewWindow> {
+    if let Some(stale) = app.get_webview(KEYBOARD_ICON_LABEL) {
+        let _ = stale.close();
+    }
+    WebviewWindowBuilder::new(
+        app,
+        KEYBOARD_ICON_LABEL,
+        WebviewUrl::App("keyboard-icon.html".into()),
+    )
+    .title("HexBench 虚拟键盘")
+    .additional_browser_args(WEBVIEW_ARGS)
+    .inner_size(KEYBOARD_ICON_SIZE.0, KEYBOARD_ICON_SIZE.1)
+    .decorations(false)
+    .transparent(true)
+    .shadow(false)
+    .resizable(false)
+    .zoom_hotkeys_enabled(false)
+    .always_on_top(true)
+    .skip_taskbar(true)
+    .focused(false)
+    .visible(false)
+    .build()
+    .map_err(|error| log::warn!("keyboard icon: build failed: {error}"))
+    .ok()
+}
+
+/// 图标的位置：配置里记过就用它（夹回工作区），否则放在光标所在屏的右下角。
+fn keyboard_icon_position(app: &AppHandle) -> (i32, i32, f64) {
+    let settings = keyboard_settings(app);
+    let (cursor_x, cursor_y) = hexbench_core::sys::cursor_position();
+    let scale = scale_at_cursor(app);
+    let Some((left, top, right, bottom)) = hexbench_core::sys::work_area_at(cursor_x, cursor_y)
+    else {
+        return (settings.icon_x.max(0), settings.icon_y.max(0), scale);
+    };
+    let width = (KEYBOARD_ICON_SIZE.0 * scale).round() as i32;
+    let height = (KEYBOARD_ICON_SIZE.1 * scale).round() as i32;
+    if settings.icon_x < 0 || settings.icon_y < 0 {
+        return (right - width - 12, bottom - height - 12, scale);
+    }
+    (
+        settings.icon_x.min(right - width).max(left),
+        settings.icon_y.min(bottom - height).max(top),
+        scale,
+    )
+}
+
+fn show_keyboard_icon(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window(KEYBOARD_ICON_LABEL) {
+        let (x, y, _) = keyboard_icon_position(app);
+        let _ = window.set_position(tauri::PhysicalPosition::new(x, y));
+        if let Ok(hwnd) = window.hwnd() {
+            hexbench_core::sys::set_no_activate(hwnd.0 as isize, true);
+            hexbench_core::sys::show_window_no_activate(hwnd.0 as isize);
+        } else {
+            let _ = window.show();
+        }
+        return;
+    }
+    let handle = app.clone();
+    thread::spawn(move || {
+        if let Some(window) = build_keyboard_icon(&handle) {
+            let (x, y, _) = keyboard_icon_position(&handle);
+            let _ = window.set_position(tauri::PhysicalPosition::new(x, y));
+            if let Ok(hwnd) = window.hwnd() {
+                hexbench_core::sys::set_no_activate(hwnd.0 as isize, true);
+                hexbench_core::sys::show_window_no_activate(hwnd.0 as isize);
+            }
+        }
+    });
+}
+
+fn hide_keyboard_icon(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window(KEYBOARD_ICON_LABEL) {
+        let _ = window.hide();
+    }
+}
+
+/// 启动时按配置决定要不要摆出悬浮图标。
+fn restore_keyboard_icon(app: &AppHandle) {
+    if keyboard_settings(app).floating_icon {
+        show_keyboard_icon(app);
+    }
+}
+
+#[tauri::command]
+fn keyboard_toggle(app: AppHandle) {
+    toggle_keyboard(&app);
+}
+
+#[tauri::command]
+fn keyboard_hide(app: AppHandle) {
+    hide_keyboard(&app);
+}
+
+/// 虚拟键盘上的一个键：按下修饰键、敲一下、松开。
+#[tauri::command]
+fn keyboard_send(vk: u16, modifiers: Vec<u16>) -> Result<(), String> {
+    if hexbench_core::sys::send_key_with_modifiers(vk, &modifiers) {
+        Ok(())
+    } else {
+        Err("按键没有送出去".to_string())
+    }
+}
+
+/// 悬浮图标被点了：呼出 / 收起键盘。
+#[tauri::command]
+fn keyboard_icon_click(app: AppHandle) {
+    toggle_keyboard(&app);
+}
+
+/// 悬浮图标拖动中：只挪窗口，不写盘。
+#[tauri::command]
+fn keyboard_icon_move(x: i32, y: i32, app: AppHandle) {
+    if let Some(window) = app.get_webview_window(KEYBOARD_ICON_LABEL) {
+        let _ = window.set_position(tauri::PhysicalPosition::new(x, y));
+    }
+}
+
+/// 悬浮图标松手：记住位置。
+#[tauri::command]
+fn keyboard_icon_save(x: i32, y: i32, app: AppHandle) {
+    if let Some(window) = app.get_webview_window(KEYBOARD_ICON_LABEL) {
+        let _ = window.set_position(tauri::PhysicalPosition::new(x, y));
+    }
+    let state = app.state::<AppState>();
+    let config = {
+        let mut shared = state
+            .shared
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        shared.config.keyboard.icon_x = x;
+        shared.config.keyboard.icon_y = y;
+        shared.config.clone()
+    };
+    if let Err(error) = config::save(&state.config_path, &config) {
+        log::warn!("keyboard icon: save failed: {error}");
+    }
+}
+
+/// 设置里切换「悬浮图标」。
+#[tauri::command]
+fn keyboard_icon_set(visible: bool, app: AppHandle) {
+    if visible {
+        show_keyboard_icon(&app);
+    } else {
+        hide_keyboard_icon(&app);
+    }
 }
 
 /// 光标所在显示器的缩放比例（物理像素 ÷ 逻辑像素）。
@@ -8762,18 +9021,21 @@ pub fn run() {
                     if event.state != ShortcutState::Pressed {
                         return;
                     }
-                    let (pause, launcher) = {
+                    let (pause, launcher, keyboard_hotkey) = {
                         let state = app.state::<AppState>();
                         let shared = state.shared.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
                         (
                             shared.config.hotkeys.pause.clone(),
                             shared.config.hotkeys.launcher.clone(),
+                            shared.config.keyboard.hotkey.clone(),
                         )
                     };
                     if shortcut_matches(shortcut, &pause) {
                         toggle_pause(app);
                     } else if shortcut_matches(shortcut, &launcher) {
                         toggle_launcher(app);
+                    } else if shortcut_matches(shortcut, &keyboard_hotkey) {
+                        toggle_keyboard(app);
                     }
                 })
                 .build(),
@@ -8862,6 +9124,13 @@ pub fn run() {
     profile_apply,
     profile_delete,
     profile_rename,
+    keyboard_toggle,
+    keyboard_hide,
+    keyboard_send,
+    keyboard_icon_click,
+    keyboard_icon_move,
+    keyboard_icon_save,
+    keyboard_icon_set,
             launcher_open,
             launcher_begin_drag,
             launcher_context_menu,
@@ -8988,6 +9257,8 @@ pub fn run() {
 
             spawn_engine(engine_shared.clone());
             spawn_desktop_double_click(engine_shared.clone());
+            // 虚拟键盘：按配置决定启动时要不要摆出悬浮图标。
+            restore_keyboard_icon(&handle);
 
             // 系统「打开」对话框里 Ctrl+V 直接贴剪贴板里的图片（上传框的常见痛点）。
             if let Some(dir) = paste_dir() {

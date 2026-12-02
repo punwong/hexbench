@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import {
   Crosshair,
+  Keyboard,
   ExternalLink,
   Eye,
   EyeOff,
@@ -32,6 +33,7 @@ import type {
   HotkeySettings,
   LauncherSettings,
   MonitorDto,
+  KeyboardSettings,
   NotesSettings,
   ProfileSettings,
   RunningApp,
@@ -64,6 +66,8 @@ import {
   openPath,
   openUrl,
   pickApp,
+  keyboardIconSet,
+  keyboardToggle,
   pickFolder,
   profileApply,
   profileCapture,
@@ -97,6 +101,7 @@ export type Patch = {
   notes?: Partial<NotesSettings>;
   desktop?: Partial<DesktopSettings>;
   profiles?: Partial<ProfileSettings>;
+  keyboard?: Partial<KeyboardSettings>;
   updates?: Partial<UpdateSettings>;
   ui?: Partial<UiSettings>;
 };
@@ -149,7 +154,7 @@ export function Overview({
   snap: Snapshot;
   config: Config;
   update: UpdateConfig;
-  onOpen: (page: "edge" | "launcher" | "desktop") => void;
+  onOpen: (page: "edge" | "launcher" | "desktop" | "keyboard") => void;
 }) {
   const desktops = snap.desktopCount;
   return (
@@ -185,6 +190,19 @@ export function Overview({
             enabled={config.desktop.enabled}
             onToggle={(value) => update({ desktop: { enabled: value } })}
             onOpen={() => onOpen("desktop")}
+          />
+          <ToolRow
+            icon={<Keyboard size={18} />}
+            name="虚拟键盘"
+            hint={
+              config.keyboard.hotkey
+                ? `热键呼出的全尺寸软键盘（${config.keyboard.hotkey}）`
+                : "热键呼出的全尺寸软键盘"
+            }
+            keycap={config.keyboard.hotkey}
+            enabled={config.keyboard.enabled}
+            onToggle={(value) => update({ keyboard: { enabled: value } })}
+            onOpen={() => onOpen("keyboard")}
           />
         </div>
       </Card>
@@ -1184,6 +1202,75 @@ function formatBytes(size: number): string {
   if (size < 1024 * 1024) return `${(size / 1024).toFixed(0)} KB`;
   if (size < 1024 * 1024 * 1024) return `${(size / 1024 / 1024).toFixed(1)} MB`;
   return `${(size / 1024 / 1024 / 1024).toFixed(1)} GB`;
+}
+
+/** 虚拟键盘：热键、悬浮图标、数字小键盘。 */
+export function KeyboardPage({
+  config,
+  update,
+  snap,
+}: {
+  config: Config;
+  update: UpdateConfig;
+  snap: Snapshot;
+}) {
+  const keyboard = config.keyboard;
+  const setIcon = (visible: boolean) => {
+    update({ keyboard: { floatingIcon: visible } });
+    void keyboardIconSet(visible).catch(() => undefined);
+  };
+  return (
+    <div className="stack">
+      <Card
+        title="虚拟键盘"
+        action={
+          <button type="button" className="btn" onClick={() => void keyboardToggle()}>
+            试一下
+          </button>
+        }
+      >
+        <Row
+          label="启用虚拟键盘"
+          hint="用热键或者桌面上的悬浮图标呼出一块全尺寸软键盘；点在上面的按键会送到当前前台窗口，不会打断你正在打字的程序"
+        >
+          <Toggle
+            checked={keyboard.enabled}
+            onChange={(value) => update({ keyboard: { enabled: value } })}
+          />
+        </Row>
+        <Row label="呼出快捷键" hint="和快捷面板一样，按一次呼出、再按一次收起">
+          <div className="hotkey-cell">
+            <code>{keyboard.hotkey || "未设置"}</code>
+            <HotkeyCapture onCapture={(combo) => update({ keyboard: { hotkey: combo } })} />
+            <button
+              type="button"
+              className="btn"
+              onClick={() => update({ keyboard: { hotkey: "" } })}
+            >
+              清除
+            </button>
+          </div>
+        </Row>
+        <Row
+          label="显示悬浮图标"
+          hint="桌面上放一个小图标，点一下就能呼出键盘，可以拖到任意位置——远程软件把键盘抢走时用它最方便"
+        >
+          <Toggle checked={keyboard.floatingIcon} onChange={setIcon} />
+        </Row>
+        <Row label="带数字小键盘" hint="屏幕比较窄时可以关掉，键盘会窄一些">
+          <Toggle
+            checked={keyboard.numpad}
+            onChange={(value) => update({ keyboard: { numpad: value } })}
+          />
+        </Row>
+        {snap.hotkeyError && (
+          <p className="sub" style={{ color: "#b42318", margin: 0 }}>
+            {snap.hotkeyError}
+          </p>
+        )}
+      </Card>
+    </div>
+  );
 }
 
 export function HotkeysPage({

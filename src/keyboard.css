@@ -1,0 +1,162 @@
+/* 虚拟键盘：和设置窗口同一套底色分层（白底灰键，不用边框），只是更紧凑。 */
+
+:root {
+  --kb-bg: #ffffff;
+  --kb-key: #f2f2f4;
+  --kb-key-hot: #e6e6ea;
+  --kb-text: #0d0d0d;
+  --kb-muted: #6b6b6b;
+  --kb-accent: #0d0d0d;
+  --kb-accent-text: #ffffff;
+}
+
+.kb-dark {
+  --kb-bg: #1c1c1e;
+  --kb-key: #2c2c2e;
+  --kb-key-hot: #3a3a3c;
+  --kb-text: #f2f2f7;
+  --kb-muted: #9a9a9f;
+  --kb-accent: #f2f2f7;
+  --kb-accent-text: #1c1c1e;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+  background: transparent;
+}
+
+body {
+  font-family: "Segoe UI", system-ui, -apple-system, "Microsoft YaHei", sans-serif;
+  font-size: 13px;
+  user-select: none;
+  -webkit-user-select: none;
+  overflow: hidden;
+}
+
+.kb-shell {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px 10px;
+  background: var(--kb-bg);
+  color: var(--kb-text);
+}
+
+.kb-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 2px;
+}
+
+.kb-hint {
+  color: var(--kb-muted);
+  font-size: 12px;
+}
+
+.kb-close {
+  border: 0;
+  border-radius: 7px;
+  padding: 4px 10px;
+  background: var(--kb-key);
+  color: var(--kb-text);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.kb-close:hover {
+  background: var(--kb-key-hot);
+}
+
+.kb-body {
+  flex: 1 1 auto;
+  display: flex;
+  gap: 8px;
+  min-height: 0;
+}
+
+.kb-main {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.kb-row {
+  flex: 1 1 0;
+  display: flex;
+  gap: 6px;
+  min-height: 0;
+}
+
+.kb-key {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 100%;
+  border: 0;
+  border-radius: 7px;
+  background: var(--kb-key);
+  color: var(--kb-text);
+  font: inherit;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 120ms ease;
+}
+
+.kb-key:hover {
+  background: var(--kb-key-hot);
+}
+
+.kb-key:active {
+  background: var(--kb-key-hot);
+}
+
+.kb-key-mod {
+  color: var(--kb-muted);
+  font-size: 12px;
+}
+
+.kb-key-armed {
+  background: var(--kb-accent);
+  color: var(--kb-accent-text);
+}
+
+.kb-key-blank {
+  background: transparent;
+  cursor: default;
+  pointer-events: none;
+}
+
+.kb-nav {
+  flex: 0 0 168px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.kb-numpad {
+  flex: 0 0 190px;
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  grid-template-rows: repeat(5, 1fr);
+  grid-template-areas:
+    "numlock numdiv nummul numsub"
+    "n7 n8 n9 numadd"
+    "n4 n5 n6 numadd"
+    "n1 n2 n3 enter"
+    "n0 n0 numdot enter";
+  gap: 6px;
+}
+
+.kb-key-num {
+  font-size: 14px;
+}

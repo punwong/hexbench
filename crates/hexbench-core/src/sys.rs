@@ -644,6 +644,23 @@ pub fn type_text(text: &str) -> bool {
     true
 }
 
+/// 按下若干修饰键、敲一下 `vk`、再统一松开——虚拟键盘用。
+///
+/// 一次 SendInput 发完：中间不会被别的输入插进来，Shift+字母也不会变成
+/// 「先按下 Shift、隔一会儿才按键」那种怪异节奏。
+pub fn send_key_with_modifiers(vk: u16, modifiers: &[u16]) -> bool {
+    let mut inputs = Vec::with_capacity(modifiers.len() * 2 + 2);
+    for modifier in modifiers {
+        inputs.push(key_input(*modifier, false));
+    }
+    inputs.push(key_input(vk, false));
+    inputs.push(key_input(vk, true));
+    for modifier in modifiers.iter().rev() {
+        inputs.push(key_input(*modifier, true));
+    }
+    send_inputs(&inputs)
+}
+
 /// 按一下某个虚拟键（不进输入法，也不算字符）。
 fn send_keys(vk: u16) -> bool {
     let inputs = [key_input(vk, false), key_input(vk, true)];
