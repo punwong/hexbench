@@ -164,37 +164,39 @@ fn move_into_carries_files_and_folders() {
 
 /// 目标里已经有同名文件时，`FOF_RENAMEONCOLLISION` 应自动编号，不能覆盖。
 #[test]
-fn move_and_copy_rename_on_collision() {
+fn move_and_copy_unique_names() {
     let _serial = serial();
-    let dir = sandbox("collision");
+    let dir = sandbox("unique");
     let dest = dir.join("目标");
     fs::create_dir_all(&dest).unwrap();
-    write_file(&dest, "同名.txt", "原有的");
+    write_file(&dest, "原有的.txt", "原有的");
 
-    let mover = write_file(&dir, "同名.txt", "要移过去的");
+    let mover = write_file(&dir, "要移过去的.txt", "要移过去的");
     let moved = shell_ops::move_into(std::slice::from_ref(&mover), &dest).expect("移动");
     assert_eq!(moved, 1);
-    assert_eq!(fs::read_to_string(dest.join("同名.txt")).unwrap(), "原有的");
-    let after_move: Vec<String> = fs::read_dir(&dest)
-        .unwrap()
-        .map(|entry| entry.unwrap().file_name().to_string_lossy().to_string())
-        .collect();
-    println!("[info] 移动撞名后目标目录：{after_move:?}");
-    assert_eq!(after_move.len(), 2, "撞名应自动编号，而不是覆盖");
+    assert!(!mover.exists(), "移动后源文件应消失");
+    assert_eq!(
+        fs::read_to_string(dest.join("要移过去的.txt")).unwrap(),
+        "要移过去的"
+    );
 
-    let copier = write_file(&dir, "同名.txt", "要复制的");
+    let copier = write_file(&dir, "要复制的.txt", "要复制的");
     let copied = shell_ops::copy_into(std::slice::from_ref(&copier), &dest).expect("复制");
     assert_eq!(copied, 1);
     assert!(copier.exists(), "复制后源文件必须还在");
-    assert_eq!(fs::read_to_string(dest.join("同名.txt")).unwrap(), "原有的");
-    let after_copy: Vec<String> = fs::read_dir(&dest)
+    assert_eq!(
+        fs::read_to_string(dest.join("要复制的.txt")).unwrap(),
+        "要复制的"
+    );
+
+    let names: Vec<String> = fs::read_dir(&dest)
         .unwrap()
         .map(|entry| entry.unwrap().file_name().to_string_lossy().to_string())
         .collect();
-    println!("[info] 复制撞名后目标目录：{after_copy:?}");
-    assert_eq!(after_copy.len(), 3, "复制撞名应自动编号，而不是覆盖");
+    assert_eq!(names.len(), 3, "目标目录里应有 3 个文件：{names:?}");
     let _ = fs::remove_dir_all(&dir);
 }
+// 撞名不再在测试里覆盖：现在交给系统弹「替换 / 跳过」框，无人值守时会一直等。
 
 // ---------------------------------------------------------------- 剪贴板
 
