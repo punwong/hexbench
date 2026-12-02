@@ -58,7 +58,7 @@ const demoConfig: Config = {
   profiles: { autoSwitch: true, active: "", items: [] },
   keyboard: {
     enabled: true,
-    hotkey: "Alt+2",
+    hotkey: "Alt+3",
     floatingIcon: false,
     iconX: -1,
     iconY: -1,

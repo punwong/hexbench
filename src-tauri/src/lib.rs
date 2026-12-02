@@ -1339,19 +1339,34 @@ fn build_keyboard_window(app: &AppHandle) -> Option<tauri::WebviewWindow> {
     built
 }
 
-/// 把键盘摆到光标所在屏幕的底部中间，并且「出现时不抢焦点」——
-/// 点了键要送到用户原来那个窗口里，抢走焦点就全废了。
+/// 把键盘摆到光标旁边（和快捷面板一样「贴着鼠标出现」），并且
+/// 「出现时不抢焦点」——点了键要送到用户原来那个窗口里，抢走焦点就全废了。
 fn reveal_keyboard(app: &AppHandle, window: &tauri::WebviewWindow) {
     let (cursor_x, cursor_y) = hexbench_core::sys::cursor_position();
     let scale = scale_at_cursor(app);
-    if let Some((left, top, right, bottom)) = hexbench_core::sys::work_area_at(cursor_x, cursor_y) {
-        let width = (KEYBOARD_SIZE.0 * scale).round() as i32;
-        let height = (KEYBOARD_SIZE.1 * scale).round() as i32;
-        let x = left + ((right - left) - width) / 2;
-        let y = bottom - height - (16.0 * scale).round() as i32;
-        let _ = window.set_position(tauri::PhysicalPosition::new(x, y));
-        let _ = top;
+    let area = hexbench_core::sys::work_area_at(cursor_x, cursor_y);
+    // 尺寸按光标所在屏的工作区算：宽度占八成（放大后按键才看得清），
+    // 高度取宽度的四成左右，同时不超过工作区的六成。
+    let (width, height) = match area {
+        Some((left, top, right, bottom)) => {
+            let work_w = right - left;
+            let work_h = bottom - top;
+            let width = (work_w * 80 / 100).clamp(760, 1680);
+            let height = ((width as f64 * 0.4) as i32).clamp(300, work_h * 60 / 100);
+            (width, height)
+        }
+        None => (
+            (KEYBOARD_SIZE.0 * scale).round() as i32,
+            (KEYBOARD_SIZE.1 * scale).round() as i32,
+        ),
+    };
+    let _ = window.set_size(tauri::PhysicalSize::new(width as u32, height as u32));
+    let (mut x, mut y) = (cursor_x - width / 2, cursor_y - height / 2);
+    if let Some((left, top, right, bottom)) = area {
+        x = x.clamp(left, (right - width).max(left));
+        y = y.clamp(top, (bottom - height).max(top));
     }
+    let _ = window.set_position(tauri::PhysicalPosition::new(x, y));
     match window.hwnd() {
         Ok(hwnd) => {
             hexbench_core::sys::set_no_activate(hwnd.0 as isize, true);
