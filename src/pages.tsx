@@ -24,6 +24,7 @@ import type { CacheInfo, LauncherCategoryInfo } from "./api";
 import type {
   Config,
   DesktopSettings,
+  DisplayProfile,
   FenceRule,
   FenceSettings,
   GestureSettings,
@@ -32,6 +33,7 @@ import type {
   LauncherSettings,
   MonitorDto,
   NotesSettings,
+  ProfileSettings,
   RunningApp,
   Snapshot,
   TriggerSettings,
@@ -63,6 +65,10 @@ import {
   openUrl,
   pickApp,
   pickFolder,
+  profileApply,
+  profileCapture,
+  profileDelete,
+  profileRename,
   runningApps,
   syncPull,
   syncPush,
@@ -90,6 +96,7 @@ export type Patch = {
   launcher?: Partial<LauncherSettings>;
   notes?: Partial<NotesSettings>;
   desktop?: Partial<DesktopSettings>;
+  profiles?: Partial<ProfileSettings>;
   updates?: Partial<UpdateSettings>;
   ui?: Partial<UiSettings>;
 };
@@ -197,6 +204,40 @@ export function EdgePage({
   onPreview: () => void;
 }) {
   const [tab, setTab] = useState<"trigger" | "guards">("trigger");
+  const profiles = config.profiles;
+  // 方案列表里的改名：同一时间只开一个输入框。
+  const [renaming, setRenaming] = useState<string | null>(null);
+  const [draftName, setDraftName] = useState("");
+  const [error, setError] = useState<string | null>(null);
+
+  const saveCurrent = () => {
+    setError(null);
+    void profileCapture()
+      .catch((problem) => setError(String(problem)));
+  };
+
+  const applyProfile = (id: string) => {
+    setError(null);
+    void profileApply(id).catch((problem) => setError(String(problem)));
+  };
+
+  const removeProfile = (profile: DisplayProfile) => {
+    setError(null);
+    if (renaming === profile.id) setRenaming(null);
+    void profileDelete(profile.id).catch((problem) => setError(String(problem)));
+  };
+
+  const startRename = (profile: DisplayProfile) => {
+    setRenaming(profile.id);
+    setDraftName(profile.name);
+  };
+
+  const commitRename = (id: string) => {
+    const name = draftName.trim();
+    setRenaming(null);
+    if (!name) return;
+    void profileRename(id, name).catch((problem) => setError(String(problem)));
+  };
 
   return (
     <div className="stack">
@@ -207,6 +248,86 @@ export function EdgePage({
             onChange={(value) => update({ enabled: value })}
           />
         </Row>
+      </Card>
+
+      <Card
+        title="显示器方案"
+        action={
+          <button type="button" className="btn" onClick={saveCurrent}>
+            保存当前布局
+          </button>
+        }
+      >
+        <Row
+          label="按屏幕组合自动切换"
+          hint="接上或关掉虚拟屏、插拔显示器时自动套用对应的方案；第一次遇到的组合会直接把当前布局记成一套新方案"
+        >
+          <Toggle
+            checked={profiles.autoSwitch}
+            onChange={(value) => update({ profiles: { autoSwitch: value } })}
+          />
+        </Row>
+        {profiles.items.length === 0 ? (
+          <EmptyState
+            title="还没有方案"
+            hint="第一次遇到一组屏幕时会自动记一套；也可以用右上角「保存当前布局」手动建"
+          />
+        ) : (
+          <div className="profile-list">
+            {profiles.items.map((profile) => (
+              <div className="profile-row" key={profile.id}>
+                {renaming === profile.id ? (
+                  <input
+                    className="profile-name-input"
+                    value={draftName}
+                    autoFocus
+                    onChange={(event) => setDraftName(event.target.value)}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter") commitRename(profile.id);
+                      if (event.key === "Escape") setRenaming(null);
+                    }}
+                    onBlur={() => commitRename(profile.id)}
+                  />
+                ) : (
+                  <div className="profile-main">
+                    <span className="profile-name">
+                      {profile.name}
+                      {profile.id === profiles.active && (
+                        <em className="profile-active">当前</em>
+                      )}
+                    </span>
+                    <span className="profile-summary">{profile.summary}</span>
+                  </div>
+                )}
+                <div className="profile-actions">
+                  <button
+                    type="button"
+                    className="btn"
+                    disabled={profile.id === profiles.active}
+                    onClick={() => applyProfile(profile.id)}
+                  >
+                    应用
+                  </button>
+                  <button
+                    type="button"
+                    className="btn"
+                    onClick={() => startRename(profile)}
+                  >
+                    重命名
+                  </button>
+                  <button
+                    type="button"
+                    className="btn danger"
+                    onClick={() => removeProfile(profile)}
+                  >
+                    删除
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+        {error && <p className="sub">{error}</p>}
       </Card>
       <Tabs
         value={tab}

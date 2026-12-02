@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import type { Config, HitDto, RunningApp, Snapshot } from "./types";
+import type { Config, DisplayProfile, HitDto, RunningApp, Snapshot } from "./types";
 
 export const isTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
@@ -55,6 +55,7 @@ const demoConfig: Config = {
       lastLocation: { kind: "", base: "", label: "", path: "" },
       gestures: { enabled: true, invertDirection: false, triggerDistance: 80, showTrail: true },
     },
+  profiles: { autoSwitch: true, active: "", items: [] },
   desktop: {
     enabled: false,
     keepOnShowDesktop: true,
@@ -170,6 +171,22 @@ export async function setAutostart(enabled: boolean): Promise<void> {
     return;
   }
   await invoke("set_autostart", { enabled });
+}
+
+export async function profileCapture(name?: string): Promise<DisplayProfile> {
+  return invoke<DisplayProfile>("profile_capture", { name: name ?? null });
+}
+
+export async function profileApply(id: string): Promise<void> {
+  return invoke("profile_apply", { id });
+}
+
+export async function profileDelete(id: string): Promise<void> {
+  return invoke("profile_delete", { id });
+}
+
+export async function profileRename(id: string, name: string): Promise<void> {
+  return invoke("profile_rename", { id, name });
 }
 
 export async function openConfigFolder(): Promise<void> {
