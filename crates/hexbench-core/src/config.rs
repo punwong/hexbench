@@ -866,7 +866,7 @@ impl Default for KeyboardSettings {
     fn default() -> Self {
         Self {
             enabled: true,
-            hotkey: "Alt+2".to_string(),
+            hotkey: "Alt+3".to_string(),
             floating_icon: false,
             icon_x: -1,
             icon_y: -1,

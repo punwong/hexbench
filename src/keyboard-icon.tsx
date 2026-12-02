@@ -12,7 +12,7 @@ function Icon() {
   return (
     <div
       className="kb-icon"
-      title="虚拟键盘（Alt+2）"
+      title="虚拟键盘"
       onPointerDown={(event) => {
         if (event.button !== 0) return;
         (event.target as HTMLElement).setPointerCapture(event.pointerId);

@@ -211,15 +211,17 @@ function Keyboard() {
   // 布局跟着配置走：数字小键盘可以关，主题跟着设置里的亮/暗。
   const [showNumpad, setShowNumpad] = useState(true);
   const [dark, setDark] = useState(false);
+  const [hotkey, setHotkey] = useState("Alt+3");
   useEffect(() => {
     let alive = true;
     const load = () => {
       void invoke<{
-        config: { keyboard: { numpad: boolean }; ui: { theme: string } };
+        config: { keyboard: { numpad: boolean; hotkey: string }; ui: { theme: string } };
       }>("snapshot")
         .then((snap) => {
           if (!alive) return;
           setShowNumpad(snap.config.keyboard.numpad);
+          setHotkey(snap.config.keyboard.hotkey || "Alt+3");
           setDark(snap.config.ui.theme === "dark");
         })
         .catch(() => undefined);
@@ -274,7 +276,9 @@ function Keyboard() {
   return (
     <div className={`kb-shell${dark ? " kb-dark" : ""}`}>
       <div className="kb-bar">
-        <span className="kb-hint">Alt+2 收起 · 点击按键会送到身后的窗口</span>
+        <span className="kb-hint">
+          {hotkey ? `${hotkey} 收起 · ` : ""}点击按键会送到身后的窗口
+        </span>
         <button type="button" className="kb-close" onClick={() => void invoke("keyboard_hide")}>
           收起
         </button>
