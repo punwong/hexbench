@@ -2,6 +2,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import ReactDOM from "react-dom/client";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { MOD_VK, macroLabel, type MacroStep } from "./macros";
+import type { Config, KeyboardMacro } from "./types";
 import "./keyboard.css";
 
 // 虚拟键盘：全尺寸软键盘。窗口是「不抢焦点」的，点在键上的按键由后端用
@@ -212,25 +214,38 @@ function Keyboard() {
   const [showNumpad, setShowNumpad] = useState(true);
   const [dark, setDark] = useState(false);
   const [hotkey, setHotkey] = useState("Alt+3");
+  const [macros, setMacros] = useState<KeyboardMacro[]>([]);
+  // 录制组合键：录制中点在键盘上的键只记下来，不发出去；再点一次按钮才发送。
+  const [recording, setRecording] = useState(false);
+  const [recorded, setRecorded] = useState<MacroStep[]>([]);
+  const recordingRef = useRef(false);
+  recordingRef.current = recording;
+  // 最近一次读到的配置：保存临时记录时要整份写回去。
+  const configRef = useRef<Config | null>(null);
   useEffect(() => {
     let alive = true;
     const load = () => {
       void invoke<{
-        config: { keyboard: { numpad: boolean; hotkey: string }; ui: { theme: string } };
+        config: Config;
       }>("snapshot")
         .then((snap) => {
           if (!alive) return;
+          configRef.current = snap.config;
           setShowNumpad(snap.config.keyboard.numpad);
           setHotkey(snap.config.keyboard.hotkey || "Alt+3");
+          setMacros(snap.config.keyboard.macros ?? []);
           setDark(snap.config.ui.theme === "dark");
         })
         .catch(() => undefined);
     };
     load();
-    const unlisten = listen("config-changed", load);
+    const stops: Promise<() => void>[] = [
+      listen("config-changed", load),
+      listen("keyboard-shown", load),
+    ];
     return () => {
       alive = false;
-      void unlisten.then((stop) => stop());
+      for (const stop of stops) void stop.then((fn) => fn());
     };
   }, []);
 
@@ -259,15 +274,69 @@ function Keyboard() {
         );
         return;
       }
+      if (recordingRef.current) {
+        // 录制中：记一步，不发。修饰键按「待按」状态并进这一步。
+        const modifiers = armedRef.current.map((modifier) => MOD_VK[modifier]);
+        setRecorded((current) => [...current, { vk: def.vk, modifiers }]);
+        if (armedRef.current.length) setArmed([]);
+        return;
+      }
       send(def);
     },
     [send],
   );
 
+  const startRecord = useCallback(() => {
+    setRecorded([]);
+    setRecording(true);
+  }, []);
+
+  const stopRecord = useCallback(() => setRecording(false), []);
+
+  const clearRecorded = useCallback(() => {
+    setRecording(false);
+    setRecorded([]);
+  }, []);
+
+  const sendRecorded = useCallback(() => {
+    if (!recorded.length) return;
+    // 发完先留着这条记录：想保存成常用方案就点「保存」，不保存也可以直接再录。
+    setRecording(false);
+    void invoke("keyboard_send_macro", { steps: recorded }).catch(() => undefined);
+  }, [recorded]);
+
+  const saveRecorded = useCallback(() => {
+    if (!recorded.length) return;
+    const config = configRef.current;
+    if (!config) return;
+    const macro: KeyboardMacro = {
+      id: `macro-${Date.now().toString(36)}`,
+      name: `方案 ${(config.keyboard.macros?.length ?? 0) + 1}`,
+      steps: recorded,
+    };
+    const next = {
+      ...config,
+      keyboard: {
+        ...config.keyboard,
+        macros: [...(config.keyboard.macros ?? []), macro],
+      },
+    };
+    configRef.current = next;
+    setMacros(next.keyboard.macros);
+    void invoke("save_config", { config: next }).catch(() => undefined);
+  }, [recorded]);
+
   // Esc 收起键盘：和屏幕键盘一致，不用去够右上角。
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") void invoke("keyboard_hide");
+      if (event.key !== "Escape") return;
+      // 录制中按 Esc 是「取消录制」，不是收起键盘。
+      if (recordingRef.current) {
+        setRecording(false);
+        setRecorded([]);
+        return;
+      }
+      void invoke("keyboard_hide");
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -276,12 +345,55 @@ function Keyboard() {
   return (
     <div className={`kb-shell${dark ? " kb-dark" : ""}`}>
       <div className="kb-bar">
-        <span className="kb-hint">
-          {hotkey ? `${hotkey} 收起 · ` : ""}点击按键会送到身后的窗口
-        </span>
-        <button type="button" className="kb-close" onClick={() => void invoke("keyboard_hide")}>
-          收起
-        </button>
+        <div className="kb-tools">
+          <button
+            type="button"
+            className={`kb-rec${recording ? " kb-rec-on" : ""}`}
+            onClick={recording ? stopRecord : startRecord}
+          >
+            {recording ? "停止录制" : "录制组合键"}
+          </button>
+          {(recording || recorded.length > 0) && (
+            <span className="kb-recorded">
+              {recorded.length ? macroLabel(recorded) : "正在录制：点键盘上的按键"}
+            </span>
+          )}
+          {recorded.length > 0 && (
+            <>
+              <button type="button" className="kb-macro" onClick={clearRecorded}>
+                清除
+              </button>
+              <button type="button" className="kb-macro kb-send" onClick={sendRecorded}>
+                发送
+              </button>
+              <button type="button" className="kb-macro" onClick={saveRecorded}>
+                保存
+              </button>
+            </>
+          )}
+          {!recording &&
+            macros.map((macro) => (
+              <button
+                type="button"
+                key={macro.id}
+                className="kb-macro"
+                title={`发送 ${macroLabel(macro.steps)}`}
+                onClick={() => {
+                  void invoke("keyboard_send_macro", { steps: macro.steps }).catch(
+                    () => undefined,
+                  );
+                }}
+              >
+                {macro.name}
+              </button>
+            ))}
+        </div>
+        <div className="kb-tools">
+          <span className="kb-hint">{hotkey ? `${hotkey} 收起` : ""}</span>
+          <button type="button" className="kb-close" onClick={() => void invoke("keyboard_hide")}>
+            收起
+          </button>
+        </div>
       </div>
       <div className="kb-body">
         <div className="kb-main">

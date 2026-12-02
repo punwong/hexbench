@@ -1,6 +1,13 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import type { Config, DisplayProfile, HitDto, RunningApp, Snapshot } from "./types";
+import type {
+  Config,
+  DisplayProfile,
+  HitDto,
+  KeyboardStep,
+  RunningApp,
+  Snapshot,
+} from "./types";
 
 export const isTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
@@ -63,6 +70,7 @@ const demoConfig: Config = {
     iconX: -1,
     iconY: -1,
     numpad: true,
+    macros: [],
   },
   desktop: {
     enabled: false,
@@ -183,6 +191,11 @@ export async function setAutostart(enabled: boolean): Promise<void> {
 
 export async function keyboardToggle(): Promise<void> {
   return invoke("keyboard_toggle");
+}
+
+/** 发送一条组合键方案（按顺序发）。 */
+export async function keyboardSendMacro(steps: KeyboardStep[]): Promise<void> {
+  return invoke("keyboard_send_macro", { steps });
 }
 
 /** 设置里切换悬浮图标：显示 / 隐藏那个小窗。 */

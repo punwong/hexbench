@@ -69,6 +69,19 @@ export interface ProfileSettings {
   items: DisplayProfile[];
 }
 
+/** 组合键方案里的一步：一个键 + 同时按住的修饰键 */
+export interface KeyboardStep {
+  vk: number;
+  modifiers: number[];
+}
+
+/** 一条组合键方案：键盘顶部显示成按钮，点一下直接发送 */
+export interface KeyboardMacro {
+  id: string;
+  name: string;
+  steps: KeyboardStep[];
+}
+
 /** 虚拟键盘：热键呼出的全尺寸软键盘 */
 export interface KeyboardSettings {
   enabled: boolean;
@@ -81,6 +94,8 @@ export interface KeyboardSettings {
   iconY: number;
   /** 右侧带数字小键盘 */
   numpad: boolean;
+  /** 设置里录好的组合键方案 */
+  macros: KeyboardMacro[];
 }
 
 export interface Config {

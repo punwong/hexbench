@@ -165,3 +165,59 @@ body {
 .kb-key-num {
   font-size: 14px;
 }
+
+.kb-tools {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.kb-rec,
+.kb-macro {
+  border: 0;
+  border-radius: 7px;
+  padding: 4px 10px;
+  background: var(--kb-key);
+  color: var(--kb-text);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  max-width: 170px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.kb-rec:hover,
+.kb-macro:hover {
+  background: var(--kb-key-hot);
+}
+
+.kb-rec-on {
+  background: #c62828;
+  color: #ffffff;
+}
+
+.kb-rec-on:hover {
+  background: #b71c1c;
+}
+
+.kb-recorded {
+  color: var(--kb-muted);
+  font-size: 12px;
+  max-width: 46vw;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.kb-send {
+  background: var(--kb-accent);
+  color: var(--kb-accent-text);
+}
+
+.kb-send:hover {
+  background: var(--kb-accent);
+  opacity: 0.85;
+}
