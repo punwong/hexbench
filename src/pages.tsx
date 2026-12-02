@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { macroLabel, stepFromEvent } from "./macros";
 import type { ReactNode } from "react";
 import {
   Crosshair,
@@ -1215,10 +1216,36 @@ export function KeyboardPage({
   snap: Snapshot;
 }) {
   const keyboard = config.keyboard;
+  const macros = keyboard.macros ?? [];
+  // 正在录制哪条方案（录的是真实的键盘按键，方便一次录下标点、方向之类）。
+  const [recordingId, setRecordingId] = useState<string | null>(null);
+  const recordingRef = useRef<string | null>(null);
+  recordingRef.current = recordingId;
   const setIcon = (visible: boolean) => {
     update({ keyboard: { floatingIcon: visible } });
     void keyboardIconSet(visible).catch(() => undefined);
   };
+  const patchMacros = (items: typeof macros) => update({ keyboard: { macros: items } });
+
+  useEffect(() => {
+    if (!recordingId) return;
+    const onKey = (event: KeyboardEvent) => {
+      const step = stepFromEvent(event);
+      if (!step) return;
+      event.preventDefault();
+      const id = recordingRef.current;
+      if (!id) return;
+      update((current) => ({
+        keyboard: {
+          macros: (current.keyboard.macros ?? []).map((macro) =>
+            macro.id === id ? { ...macro, steps: [...macro.steps, step] } : macro,
+          ),
+        },
+      }));
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [recordingId, update]);
   return (
     <div className="stack">
       <Card
@@ -1266,6 +1293,87 @@ export function KeyboardPage({
         {snap.hotkeyError && (
           <p className="sub" style={{ color: "#b42318", margin: 0 }}>
             {snap.hotkeyError}
+          </p>
+        )}
+      </Card>
+
+      <Card
+        title="组合键方案"
+        action={
+          <button
+            type="button"
+            className="btn"
+            onClick={() =>
+              patchMacros([
+                ...macros,
+                {
+                  id: `macro-${Date.now().toString(36)}`,
+                  name: `方案 ${macros.length + 1}`,
+                  steps: [],
+                },
+              ])
+            }
+          >
+            新建方案
+          </button>
+        }
+      >
+        {macros.length === 0 ? (
+          <p className="sub" style={{ margin: 0 }}>
+            录几组常用的组合键（比如 Ctrl+Alt+Del、Alt+F4），键盘顶部会多出按钮，点一下直接发送。
+          </p>
+        ) : (
+          macros.map((macro) => (
+            <Row key={macro.id} label={macroLabel(macro.steps)}>
+              <div className="hotkey-cell">
+                <input
+                  className="profile-name-input"
+                  value={macro.name}
+                  onChange={(event) =>
+                    patchMacros(
+                      macros.map((item) =>
+                        item.id === macro.id ? { ...item, name: event.target.value } : item,
+                      ),
+                    )
+                  }
+                />
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={() => setRecordingId(recordingId === macro.id ? null : macro.id)}
+                >
+                  {recordingId === macro.id ? "停止录制" : "录制"}
+                </button>
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={() =>
+                    patchMacros(
+                      macros.map((item) =>
+                        item.id === macro.id ? { ...item, steps: [] } : item,
+                      ),
+                    )
+                  }
+                >
+                  清空
+                </button>
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={() => {
+                    if (recordingId === macro.id) setRecordingId(null);
+                    patchMacros(macros.filter((item) => item.id !== macro.id));
+                  }}
+                >
+                  删除
+                </button>
+              </div>
+            </Row>
+          ))
+        )}
+        {recordingId && (
+          <p className="sub" style={{ margin: 0 }}>
+            正在录制：直接按键盘上的组合键，每按一下记一步，按「停止录制」结束。
           </p>
         )}
       </Card>

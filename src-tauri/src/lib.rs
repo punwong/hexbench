@@ -1367,19 +1367,25 @@ fn reveal_keyboard(app: &AppHandle, window: &tauri::WebviewWindow) {
         y = y.clamp(top, (bottom - height).max(top));
     }
     let _ = window.set_position(tauri::PhysicalPosition::new(x, y));
+    // 显示前记住当前焦点：键盘绝不能把用户正在打字的窗口切走，
+    // 否则 SendInput 的键会全打在键盘自己身上。
+    let previous = hexbench_core::sys::foreground_window();
     match window.hwnd() {
         Ok(hwnd) => {
-            hexbench_core::sys::set_no_activate(hwnd.0 as isize, true);
-            // 先走 Tauri 的 show()：不然 tao 的可见性缓存还是「隐藏」，
-            // 之后它自己的 hide() 会以为没事可做（键盘是用 Win32 的
-            // SW_SHOWNOACTIVATE 显示的，两边状态会分叉）。
-            let _ = window.show();
-            if !keyboard_visible(window) {
-                hexbench_core::sys::show_window_no_activate(hwnd.0 as isize);
+            let raw = hwnd.0 as isize;
+            hexbench_core::sys::set_no_activate(raw, true);
+            // 只走 Win32 的 SW_SHOWNOACTIVATE：Tauri 的 show() 会激活窗口、
+            // 把焦点从目标窗口抢走。
+            hexbench_core::sys::show_window_no_activate(raw);
+            if hexbench_core::sys::foreground_window() == raw && previous != 0 && previous != raw {
+                hexbench_core::sys::force_foreground(previous);
             }
         }
         Err(error) => log::warn!("keyboard: no hwnd: {error}"),
     }
+    // 每次呼出都让页面重新读一遍配置：设置里刚录好的组合键方案，
+    // 键盘窗口是常驻的，不重新读就还是旧的按钮列表。
+    let _ = window.emit("keyboard-shown", ());
     log::info!("keyboard: shown");
 }
 
@@ -1486,11 +1492,9 @@ fn show_keyboard_icon(app: &AppHandle) {
         let (x, y, _) = keyboard_icon_position(app);
         let _ = window.set_position(tauri::PhysicalPosition::new(x, y));
         if let Ok(hwnd) = window.hwnd() {
-            hexbench_core::sys::set_no_activate(hwnd.0 as isize, true);
-            let _ = window.show();
-            if !keyboard_visible(&window) {
-                hexbench_core::sys::show_window_no_activate(hwnd.0 as isize);
-            }
+            let raw = hwnd.0 as isize;
+            hexbench_core::sys::set_no_activate(raw, true);
+            hexbench_core::sys::show_window_no_activate(raw);
         } else {
             let _ = window.show();
         }
@@ -1502,11 +1506,9 @@ fn show_keyboard_icon(app: &AppHandle) {
             let (x, y, _) = keyboard_icon_position(&handle);
             let _ = window.set_position(tauri::PhysicalPosition::new(x, y));
             if let Ok(hwnd) = window.hwnd() {
-                hexbench_core::sys::set_no_activate(hwnd.0 as isize, true);
-                let _ = window.show();
-                if !keyboard_visible(&window) {
-                    hexbench_core::sys::show_window_no_activate(hwnd.0 as isize);
-                }
+                let raw = hwnd.0 as isize;
+                hexbench_core::sys::set_no_activate(raw, true);
+                hexbench_core::sys::show_window_no_activate(raw);
             }
         }
     });
@@ -1548,6 +1550,25 @@ fn keyboard_send(vk: u16, modifiers: Vec<u16>) -> Result<(), String> {
     } else {
         Err("按键没有送出去".to_string())
     }
+}
+
+/// 发送一条组合键方案：按顺序把每一步「修饰键 + 键」发出去，中间留一点间隔，
+/// 远程端才来得及按顺序处理（一口气发完有时会粘在一起）。
+#[tauri::command(async)]
+fn keyboard_send_macro(steps: Vec<hexbench_core::config::KeyboardStep>) -> Result<(), String> {
+    if steps.is_empty() {
+        return Err("这条方案里还没有按键".to_string());
+    }
+    thread::spawn(move || {
+        for step in steps {
+            if !hexbench_core::sys::send_key_with_modifiers(step.vk, &step.modifiers) {
+                log::warn!("keyboard: macro step 0x{:02x} failed", step.vk);
+                return;
+            }
+            thread::sleep(Duration::from_millis(60));
+        }
+    });
+    Ok(())
 }
 
 /// 悬浮图标被点了：呼出 / 收起键盘。
@@ -9181,6 +9202,7 @@ pub fn run() {
     keyboard_toggle,
     keyboard_hide,
     keyboard_send,
+    keyboard_send_macro,
     keyboard_icon_click,
     keyboard_icon_move,
     keyboard_icon_save,

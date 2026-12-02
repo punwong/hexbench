@@ -845,7 +845,24 @@ pub fn display_summary(monitors: &[crate::model::Monitor]) -> String {
     }
 }
 
-/// 虚拟键盘：按热键（默认 Alt+2）呼出的全尺寸软键盘，点在它上面的键会送给
+/// 一条组合键方案里的一个按键：`modifiers` 是按下时同时按住的修饰键。
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct KeyboardStep {
+    pub vk: u16,
+    pub modifiers: Vec<u16>,
+}
+
+/// 一条组合键方案：可以是一组合键（Ctrl+Alt+Del），也可以是一串按顺序发送的键。
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct KeyboardMacro {
+    pub id: String,
+    pub name: String,
+    pub steps: Vec<KeyboardStep>,
+}
+
+/// 虚拟键盘：按热键（默认 Alt+3）呼出的全尺寸软键盘，点在它上面的键会送给
 /// 当前前台窗口——远程软件把键盘抢走、或者手边没有键盘时用它。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -860,6 +877,8 @@ pub struct KeyboardSettings {
     pub icon_y: i32,
     /// 右侧带数字小键盘。
     pub numpad: bool,
+    /// 设置里录好的组合键方案：键盘顶部会显示成按钮，点一下直接发送。
+    pub macros: Vec<KeyboardMacro>,
 }
 
 impl Default for KeyboardSettings {
@@ -871,6 +890,7 @@ impl Default for KeyboardSettings {
             icon_x: -1,
             icon_y: -1,
             numpad: true,
+            macros: Vec::new(),
         }
     }
 }
