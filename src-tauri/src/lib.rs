@@ -1354,7 +1354,7 @@ fn reveal_keyboard(app: &AppHandle, window: &tauri::WebviewWindow) {
             let width = (work_w * 65 / 100).clamp(720, 1320);
             // 0.30 是「6 行主键区 + 顶部按钮行 + 留白」相对 22 列宽的比例，
             // 这样每个键在横竖两边都一样长，是正方形。
-            let height = ((width as f64 * 0.30) as i32).clamp(280, work_h * 55 / 100);
+            let height = ((width as f64 * 0.33) as i32).clamp(280, work_h * 55 / 100);
             (width, height)
         }
         None => (
