@@ -22,7 +22,7 @@ use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_ALL, 
 use windows::Win32::UI::Shell::{
     FileOperation, IFileOperation, ISharedBitmap, IShellItem, IShellItemImageFactory,
     IThumbnailCache, LocalThumbnailCache, SHCreateItemFromParsingName, FOFX_ADDUNDORECORD,
-    FOF_NOCONFIRMMKDIR, FOF_RENAMEONCOLLISION, FOF_WANTNUKEWARNING, SIIGBF_BIGGERSIZEOK,
+    FOF_NOCONFIRMMKDIR, FOF_WANTNUKEWARNING, SIIGBF_BIGGERSIZEOK,
     SIIGBF_THUMBNAILONLY, WTS_INCACHEONLY,
 };
 
@@ -65,9 +65,10 @@ pub fn move_into(sources: &[PathBuf], dest: &Path) -> Result<usize, String> {
     unsafe {
         let operation: IFileOperation = CoCreateInstance(&FileOperation, None, CLSCTX_ALL)
             .map_err(|error| format!("IFileOperation: {error}"))?;
-        // 重名自动编号（`文件 (2).txt`），和资源管理器一致，也不弹替换框。
-        let flags = FOF_NOCONFIRMMKDIR | FOF_RENAMEONCOLLISION | FOFX_ADDUNDORECORD
-            | FOF_WANTNUKEWARNING;
+        // 重名交给系统弹标准冲突框（替换 / 跳过），和资源管理器一致。
+        // 以前加了 FOF_RENAMEONCOLLISION，等于替用户预设「保留两者」，
+        // 拖同名文件进来会静默多出一个「文件 (1).txt」。
+        let flags = FOF_NOCONFIRMMKDIR | FOFX_ADDUNDORECORD | FOF_WANTNUKEWARNING;
         operation
             .SetOperationFlags(flags)
             .map_err(|error| error.to_string())?;
@@ -225,10 +226,7 @@ pub fn copy_into(sources: &[PathBuf], dest: &Path) -> Result<usize, String> {
         let operation: IFileOperation = CoCreateInstance(&FileOperation, None, CLSCTX_ALL)
             .map_err(|error| format!("IFileOperation: {error}"))?;
         operation
-            .SetOperationFlags(
-                FOF_NOCONFIRMMKDIR | FOF_RENAMEONCOLLISION | FOFX_ADDUNDORECORD
-                    | FOF_WANTNUKEWARNING,
-            )
+            .SetOperationFlags(FOF_NOCONFIRMMKDIR | FOFX_ADDUNDORECORD | FOF_WANTNUKEWARNING)
             .map_err(|error| error.to_string())?;
         let target: IShellItem = SHCreateItemFromParsingName(&wide(dest), None)
             .map_err(|error| format!("目标文件夹: {error}"))?;

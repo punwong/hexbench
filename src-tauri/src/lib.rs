@@ -605,30 +605,6 @@ fn overlay_zones(state: State<'_, AppState>) -> OverlayPayload {
 }
 
 
-/// `报告.txt` 已存在时变成 `报告 (1).txt`，和资源管理器一致。
-fn unique_target(dir: &std::path::Path, name: &str) -> std::path::PathBuf {
-    let mut candidate = dir.join(name);
-    if !candidate.exists() {
-        return candidate;
-    }
-    let path = std::path::Path::new(name);
-    let stem = path
-        .file_stem()
-        .and_then(|value| value.to_str())
-        .unwrap_or("file");
-    let ext = path.extension().and_then(|value| value.to_str());
-    for index in 1..1000 {
-        let file = match ext {
-            Some(ext) => format!("{stem} ({index}).{ext}"),
-            None => format!("{stem} ({index})"),
-        };
-        candidate = dir.join(file);
-        if !candidate.exists() {
-            break;
-        }
-    }
-    candidate
-}
 
 /// 把一批文件移动进某个目录：同盘是 rename（瞬间），跨盘退化成复制后删除。
 /// 重名自动变成 `文件 (1).txt`，和资源管理器一致。
@@ -663,7 +639,12 @@ fn move_paths_into(dir: &std::path::Path, paths: &[std::path::PathBuf]) -> usize
         let Some(name) = source.file_name() else {
             continue;
         };
-        let target = unique_target(dir, &name.to_string_lossy());
+        // 兜底路径不替用户决定：重名就跳过，绝不静默覆盖。
+        let target = dir.join(name);
+        if target.exists() {
+            log::warn!("move: {} 已存在，跳过", target.display());
+            continue;
+        }
         let ok = std::fs::rename(source, &target).is_ok() || {
             let copied = source.is_file() && std::fs::copy(source, &target).is_ok();
             if copied {
