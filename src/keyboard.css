@@ -273,3 +273,24 @@ body {
     inset 0 0 0 2px var(--kb-key-hot),
     0 0 0 2px var(--kb-key-hot);
 }
+
+/* 三颗锁定指示灯：亮起来是深色，和真实键盘上的小灯一致。 */
+.kb-leds {
+  display: flex;
+  gap: 4px;
+  margin-right: 4px;
+}
+
+.kb-led {
+  border-radius: 4px;
+  padding: 2px 5px;
+  font-size: 10px;
+  letter-spacing: 0.04em;
+  color: var(--kb-muted);
+  background: var(--kb-key);
+}
+
+.kb-led-on {
+  background: var(--kb-accent);
+  color: var(--kb-accent-text);
+}

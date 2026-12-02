@@ -275,6 +275,8 @@ function Keyboard() {
       (modifier) => modsRef.current[modifier] !== "off",
     );
   const [tapModifier, setTapModifier] = useState<Modifier | null>(null);
+  // 三颗锁定指示灯：和真实键盘一样，Num / Caps / Scr 亮着就是锁定了。
+  const [locks, setLocks] = useState<[boolean, boolean, boolean]>([false, false, false]);
 
   const send = useCallback((def: KeyDef) => {
     const modifiers = activeMods().map((modifier) => MODIFIER_VK[modifier]);
@@ -349,6 +351,23 @@ function Keyboard() {
     const observer = new ResizeObserver(update);
     observer.observe(element);
     return () => observer.disconnect();
+  }, []);
+
+  useEffect(() => {
+    let alive = true;
+    const poll = () => {
+      void invoke<[boolean, boolean, boolean]>("keyboard_lock_state")
+        .then((state) => {
+          if (alive) setLocks(state);
+        })
+        .catch(() => undefined);
+    };
+    poll();
+    const timer = window.setInterval(poll, 400);
+    return () => {
+      alive = false;
+      window.clearInterval(timer);
+    };
   }, []);
 
   const startRecord = useCallback(() => {
@@ -454,6 +473,16 @@ function Keyboard() {
             ))}
         </div>
         <div className="kb-tools">
+          <span className="kb-leds" title="NumLock / CapsLock / ScrollLock">
+            {(["NUM", "CAPS", "SCR"] as const).map((label, index) => (
+              <span
+                key={label}
+                className={`kb-led${locks[index] ? " kb-led-on" : ""}`}
+              >
+                {label}
+              </span>
+            ))}
+          </span>
           <span className="kb-hint">{hotkey ? `${hotkey} 收起` : ""}</span>
           <button type="button" className="kb-close" onClick={() => void invoke("keyboard_hide")}>
             收起

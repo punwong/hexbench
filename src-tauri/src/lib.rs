@@ -1554,6 +1554,12 @@ fn keyboard_send(vk: u16, modifiers: Vec<u16>) -> Result<(), String> {
     }
 }
 
+/// 三个锁定键的状态：NumLock、CapsLock、ScrollLock。
+#[tauri::command]
+fn keyboard_lock_state() -> (bool, bool, bool) {
+    hexbench_core::sys::lock_state()
+}
+
 /// 发送一条组合键方案：按顺序把每一步「修饰键 + 键」发出去，中间留一点间隔，
 /// 远程端才来得及按顺序处理（一口气发完有时会粘在一起）。
 #[tauri::command(async)]
@@ -9205,6 +9211,7 @@ pub fn run() {
     keyboard_hide,
     keyboard_send,
     keyboard_send_macro,
+    keyboard_lock_state,
     keyboard_icon_click,
     keyboard_icon_move,
     keyboard_icon_save,

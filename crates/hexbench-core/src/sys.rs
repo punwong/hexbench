@@ -26,6 +26,7 @@ use windows_sys::Win32::System::Threading::{
     OpenProcess, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION,
 };
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+    GetKeyState,
     GetAsyncKeyState, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP,
     KEYEVENTF_UNICODE, VK_CONTROL, VK_D, VK_LBUTTON, VK_LEFT, VK_LWIN, VK_MBUTTON, VK_MENU, VK_V,
     VK_RBUTTON, VK_RETURN, VK_RIGHT, VK_TAB,
@@ -642,6 +643,13 @@ pub fn type_text(text: &str) -> bool {
         thread::sleep(Duration::from_millis(3));
     }
     true
+}
+
+/// 三个锁定键的当前状态：(NumLock, CapsLock, ScrollLock)。
+/// 低字节的奇偶位就是「灯亮没亮」，和真实键盘上的三颗指示灯一致。
+pub fn lock_state() -> (bool, bool, bool) {
+    let read = |vk: u16| unsafe { GetKeyState(vk as i32) & 1 != 0 };
+    (read(0x90), read(0x14), read(0x91))
 }
 
 /// 按下若干修饰键、敲一下 `vk`、再统一松开——虚拟键盘用。
