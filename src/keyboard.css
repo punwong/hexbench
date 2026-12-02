@@ -226,3 +226,26 @@ body {
 .kb-key-locked {
   box-shadow: inset 0 0 0 2px var(--kb-key-hot);
 }
+
+/* 已按下的修饰键不能被悬停的浅色盖掉：悬停只给一圈描边，
+   键本身保持深色——以前 hover 的浅底优先级更高，看起来像「没按上」。 */
+.kb-key-armed,
+.kb-key-armed:hover,
+.kb-key-armed:active {
+  background: var(--kb-accent);
+  color: var(--kb-accent-text);
+}
+
+.kb-key-armed:hover {
+  box-shadow: 0 0 0 2px var(--kb-key-hot);
+}
+
+.kb-key-armed.kb-key-locked {
+  box-shadow: inset 0 0 0 2px var(--kb-key-hot);
+}
+
+.kb-key-armed.kb-key-locked:hover {
+  box-shadow:
+    inset 0 0 0 2px var(--kb-key-hot),
+    0 0 0 2px var(--kb-key-hot);
+}
