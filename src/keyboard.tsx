@@ -190,14 +190,22 @@ const numpad: Record<string, KeyDef> = {
   "enter": key("Enter", VK.enter),
 };
 
-function Key({ def, armed, onPress }: { def: KeyDef; armed: boolean; onPress: (def: KeyDef) => void }) {
+function Key({
+  def,
+  state,
+  onPress,
+}: {
+  def: KeyDef;
+  state: "off" | "pending" | "locked";
+  onPress: (def: KeyDef) => void;
+}) {
   if (!def.vk) {
     return <span className="kb-key kb-key-blank" style={{ flexGrow: def.units ?? 1 }} />;
   }
   return (
     <button
       type="button"
-      className={`kb-key${armed ? " kb-key-armed" : ""}${def.modifier ? " kb-key-mod" : ""}`}
+      className={`kb-key${state === "pending" ? " kb-key-armed" : ""}${state === "locked" ? " kb-key-armed kb-key-locked" : ""}${def.modifier ? " kb-key-mod" : ""}`}
       style={{ flexGrow: def.units ?? 1 }}
       onPointerDown={(event) => {
         event.preventDefault();
@@ -249,41 +257,80 @@ function Keyboard() {
     };
   }, []);
 
-  // 修饰键是「待按」状态：点一下 Shift，它亮着，下一个键带着 Shift 发出去。
-  const [armed, setArmed] = useState<Modifier[]>([]);
-  const armedRef = useRef<Modifier[]>([]);
-  armedRef.current = armed;
-  const pressTimer = useRef<number | undefined>(undefined);
+  // 修饰键三态，和微软屏幕键盘一样：
+  //   点一下 = 待按（只作用于下一个键）
+  //   再点 = 锁定（一直生效，直到再点一下松开）
+  //   再点 = 松开，同时补一次「按下 + 抬起」，所以单独点 Ctrl 也是能发出去的。
+  type ModState = "off" | "pending" | "locked";
+  const [mods, setMods] = useState<Record<Modifier, ModState>>({
+    shift: "off",
+    ctrl: "off",
+    alt: "off",
+    win: "off",
+  });
+  const modsRef = useRef(mods);
+  modsRef.current = mods;
+  const activeMods = () =>
+    (Object.keys(modsRef.current) as Modifier[]).filter(
+      (modifier) => modsRef.current[modifier] !== "off",
+    );
+  const [tapModifier, setTapModifier] = useState<Modifier | null>(null);
 
   const send = useCallback((def: KeyDef) => {
-    const modifiers = armedRef.current.map((modifier) => MODIFIER_VK[modifier]);
+    const modifiers = activeMods().map((modifier) => MODIFIER_VK[modifier]);
     void invoke("keyboard_send", { vk: def.vk, modifiers }).catch(() => undefined);
-    if (armedRef.current.length) {
-      window.clearTimeout(pressTimer.current);
-      pressTimer.current = window.setTimeout(() => setArmed([]), 120);
+    // 待按的用掉就熄灭；锁定的继续留着。
+    if (activeMods().length) {
+      setMods((current) => {
+        const next = { ...current };
+        for (const modifier of Object.keys(next) as Modifier[]) {
+          if (next[modifier] === "pending") next[modifier] = "off";
+        }
+        return next;
+      });
     }
+  }, []);
+
+  const tapMod = useCallback((modifier: Modifier) => {
+    setTapModifier(modifier);
+    window.setTimeout(() => setTapModifier(null), 120);
+    void invoke("keyboard_send", { vk: MODIFIER_VK[modifier], modifiers: [] }).catch(
+      () => undefined,
+    );
   }, []);
 
   const press = useCallback(
     (def: KeyDef) => {
       if (def.modifier) {
-        setArmed((current) =>
-          current.includes(def.modifier!)
-            ? current.filter((item) => item !== def.modifier)
-            : [...current, def.modifier!],
-        );
+        const modifier = def.modifier;
+        const state = modsRef.current[modifier];
+        if (state === "off") {
+          setMods((current) => ({ ...current, [modifier]: "pending" }));
+        } else if (state === "pending") {
+          setMods((current) => ({ ...current, [modifier]: "locked" }));
+        } else {
+          setMods((current) => ({ ...current, [modifier]: "off" }));
+          // 松开锁定 = 单独按了一下这个修饰键。
+          tapMod(modifier);
+        }
         return;
       }
       if (recordingRef.current) {
-        // 录制中：记一步，不发。修饰键按「待按」状态并进这一步。
-        const modifiers = armedRef.current.map((modifier) => MOD_VK[modifier]);
+        // 录制中：记一步，不发。当前生效的修饰键并进这一步。
+        const modifiers = activeMods().map((modifier) => MOD_VK[modifier]);
         setRecorded((current) => [...current, { vk: def.vk, modifiers }]);
-        if (armedRef.current.length) setArmed([]);
+        setMods((current) => {
+          const next = { ...current };
+          for (const modifier of Object.keys(next) as Modifier[]) {
+            if (next[modifier] === "pending") next[modifier] = "off";
+          }
+          return next;
+        });
         return;
       }
       send(def);
     },
-    [send],
+    [send, tapMod],
   );
 
   const startRecord = useCallback(() => {
@@ -400,8 +447,15 @@ function Keyboard() {
           {mainRows.map((row, index) => (
             <div className="kb-row" key={index}>
               {row.map((def, position) => {
-                const isArmed = !!def.modifier && armed.includes(def.modifier);
-                return <Key key={position} def={def} armed={isArmed} onPress={press} />;
+                const state = def.modifier ? mods[def.modifier] : "off";
+                return (
+                  <Key
+                    key={position}
+                    def={def}
+                    state={tapModifier === def.modifier ? "pending" : state}
+                    onPress={press}
+                  />
+                );
               })}
             </div>
           ))}
@@ -410,7 +464,7 @@ function Keyboard() {
           {navRows.map((row, index) => (
             <div className="kb-row" key={index}>
               {row.map((def, position) => (
-                <Key key={position} def={def} armed={false} onPress={press} />
+                <Key key={position} def={def} state="off" onPress={press} />
               ))}
             </div>
           ))}

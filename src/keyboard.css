@@ -221,3 +221,8 @@ body {
   background: var(--kb-accent);
   opacity: 0.85;
 }
+
+/* 锁定的修饰键：实心底色之外加一圈描边，和「待按」区分开。 */
+.kb-key-locked {
+  box-shadow: inset 0 0 0 2px var(--kb-key-hot);
+}
