@@ -1345,14 +1345,14 @@ fn reveal_keyboard(app: &AppHandle, window: &tauri::WebviewWindow) {
     let (cursor_x, cursor_y) = hexbench_core::sys::cursor_position();
     let scale = scale_at_cursor(app);
     let area = hexbench_core::sys::work_area_at(cursor_x, cursor_y);
-    // 尺寸按光标所在屏的工作区算：宽度占八成（放大后按键才看得清），
-    // 高度取宽度的四成左右，同时不超过工作区的六成。
+    // 尺寸按光标所在屏的工作区算：宽度占六成半，高度取宽度的 0.37 左右，
+    // 同时不超过工作区的五成半——太大挡屏幕，太小按键又看不清。
     let (width, height) = match area {
         Some((left, top, right, bottom)) => {
             let work_w = right - left;
             let work_h = bottom - top;
-            let width = (work_w * 80 / 100).clamp(760, 1680);
-            let height = ((width as f64 * 0.4) as i32).clamp(300, work_h * 60 / 100);
+            let width = (work_w * 65 / 100).clamp(720, 1320);
+            let height = ((width as f64 * 0.37) as i32).clamp(280, work_h * 55 / 100);
             (width, height)
         }
         None => (

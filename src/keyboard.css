@@ -141,14 +141,15 @@ body {
 }
 
 .kb-nav {
-  flex: 0 0 168px;
+  /* 侧栏按比例占位：窗口缩小的时候主键区不会被挤得太窄。 */
+  flex: 0 0 12.5%;
   display: flex;
   flex-direction: column;
   gap: 6px;
 }
 
 .kb-numpad {
-  flex: 0 0 190px;
+  flex: 0 0 13.5%;
   display: grid;
   grid-template-columns: repeat(4, 1fr);
   grid-template-rows: repeat(5, 1fr);
