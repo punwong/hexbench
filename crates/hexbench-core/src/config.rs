@@ -815,19 +815,31 @@ pub fn display_signature(monitors: &[crate::model::Monitor]) -> String {
 
 /// 给人看的摘要，例如「3440×1440 主屏 · 1080×1920」。
 pub fn display_summary(monitors: &[crate::model::Monitor]) -> String {
+    let multiple = monitors.len() > 1;
     let mut parts: Vec<String> = monitors
         .iter()
         .map(|monitor| {
+            // 两块屏分辨率一样时只写尺寸会分不清，多屏时把位置也带上。
             format!(
-                "{}×{}{}",
+                "{}×{}{}{}",
                 monitor.rect.width(),
                 monitor.rect.height(),
-                if monitor.primary { " 主屏" } else { "" }
+                if monitor.primary { " 主屏" } else { "" },
+                if multiple {
+                    format!(" @{},{}", monitor.rect.left, monitor.rect.top)
+                } else {
+                    String::new()
+                }
             )
         })
         .collect();
     parts.sort();
-    parts.join(" · ")
+    let body = parts.join(" · ");
+    if multiple {
+        format!("{} 块屏 · {body}", monitors.len())
+    } else {
+        body
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -1026,6 +1038,27 @@ mod display_profile_tests {
             monitor.device = r"\\.\DISPLAY9".to_string();
         }
         assert_eq!(display_signature(&a), display_signature(&b));
+    }
+
+    #[test]
+    fn three_screens_are_one_combination() {
+        let screens = [
+            monitor(0, 0, 3440, 1440, true),
+            monitor(-1080, -232, 1080, 1920, false),
+            monitor(3440, 0, 1920, 1080, false),
+        ];
+        let mut shuffled = screens.clone();
+        shuffled.swap(0, 2);
+        assert_eq!(display_signature(&screens), display_signature(&shuffled));
+        let summary = display_summary(&screens);
+        assert!(summary.starts_with("3 块屏 · "), "{summary}");
+        assert!(summary.contains("3440×1440 主屏 @0,0"), "{summary}");
+
+        // 少一块就不算同一个组合。
+        assert_ne!(
+            display_signature(&screens),
+            display_signature(&screens[..2])
+        );
     }
 
     #[test]
