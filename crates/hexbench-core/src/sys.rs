@@ -204,6 +204,7 @@ const DRAGDROP_S_USEDEFAULTCURSORS: i32 = 0x0004_0102u32 as i32;
 const S_OK: i32 = 0;
 
 const CF_HDROP: u16 = 15;
+const CF_UNICODETEXT: u16 = 13;
 const DROPEFFECT_COPY_VAL: u32 = 1;
 const DROPEFFECT_MOVE_VAL: u32 = 2;
 
@@ -345,6 +346,42 @@ pub fn copy_files_to_clipboard(paths: &[std::path::PathBuf]) -> Result<(), Strin
             return Err("out of memory".to_string());
         }
         if SetClipboardData(CF_HDROP as u32, handle).is_null() {
+            GlobalFree(handle);
+            let _ = CloseClipboard();
+            return Err("SetClipboardData failed".to_string());
+        }
+        let _ = CloseClipboard();
+    }
+    Ok(())
+}
+
+/// 把纯文本放进剪贴板（便签的「复制」按钮用）。
+pub fn set_clipboard_text(text: &str) -> Result<(), String> {
+    if text.is_empty() {
+        return Err("没有可复制的文字".to_string());
+    }
+    let wide: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
+    let bytes = wide.len() * 2;
+    // SAFETY: 标准剪贴板交换；每个句柄都检查过。
+    unsafe {
+        if OpenClipboard(std::ptr::null_mut()) == 0 {
+            return Err("剪贴板被别的程序占着，稍后再试".to_string());
+        }
+        let _ = EmptyClipboard();
+        let handle = GlobalAlloc(GMEM_MOVEABLE, bytes);
+        if handle.is_null() {
+            let _ = CloseClipboard();
+            return Err("内存不足".to_string());
+        }
+        let base = GlobalLock(handle);
+        if base.is_null() {
+            GlobalFree(handle);
+            let _ = CloseClipboard();
+            return Err("GlobalLock failed".to_string());
+        }
+        std::ptr::copy_nonoverlapping(wide.as_ptr() as *const u8, base as *mut u8, bytes);
+        let _ = GlobalUnlock(handle);
+        if SetClipboardData(CF_UNICODETEXT as u32, handle).is_null() {
             GlobalFree(handle);
             let _ = CloseClipboard();
             return Err("SetClipboardData failed".to_string());

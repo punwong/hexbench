@@ -1584,6 +1584,16 @@ function Launcher() {
     [sendingNote, showToast],
   );
 
+  const copyNoteText = useCallback(
+    (note: NoteSummary) => {
+      // 有的环境里模拟按键送不进去，复制出来手动粘一下就行。
+      void invoke("notes_copy_text", { id: note.id })
+        .then(() => showToast("已复制到剪贴板"))
+        .catch((error) => showToast(String(error)));
+    },
+    [showToast],
+  );
+
   const copyNoteImages = useCallback(
     (note: NoteSummary) => {
       void invoke<number>("notes_copy_images", { id: note.id })
@@ -3032,6 +3042,13 @@ function Launcher() {
                       title="收起面板，把文字输入到呼出前的窗口"
                     >
                       {sendingNote === note.id ? "发送中…" : "发送"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => copyNoteText(note)}
+                      title="把便签里的文字复制到剪贴板（发送没反应时用它，手动粘贴）"
+                    >
+                      复制
                     </button>
                     {note.images.length > 0 && (
                       <button
