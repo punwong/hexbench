@@ -4419,6 +4419,7 @@ fn note_rolled(window: tauri::WebviewWindow, app: AppHandle) -> bool {
 /// 目标程序以管理员权限运行时 `SendInput` 会被 UIPI 静默丢掉，所以失败要把
 /// 面板重新叫回来，并给一句人话，而不是让用户对着空输入框发呆。
 #[tauri::command]
+
 async fn notes_send(
     id: String,
     app: AppHandle,
@@ -4478,6 +4479,26 @@ async fn notes_send(
     .await
     .map_err(|error| error.to_string())?
 }
+
+/// 把便签的文字放进剪贴板：有的环境里「发送」（模拟按键）没反应，
+/// 复制出来自己粘一下就能用。
+#[tauri::command(async)]
+fn notes_copy_text(id: String, state: State<'_, AppState>) -> Result<(), String> {
+    let root = {
+        let shared = state
+            .shared
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        hexbench_core::notes::resolve_root(&shared.config.notes.folder)?
+    };
+    let note = hexbench_core::notes::read(&root, &id)?;
+    let text = hexbench_core::notes::send_text(&note.body);
+    if text.is_empty() {
+        return Err("这条便签没有可复制的文字".to_string());
+    }
+    hexbench_core::sys::set_clipboard_text(&text)
+}
+
 
 /// 在中转站的当前目录里新建文件夹（重名自动加序号）。
 /// 在某个目录下新建一个子文件夹（面板右键「新建分类」用）。
@@ -9225,6 +9246,7 @@ pub fn run() {
             notes_open_folder,
             notes_clear_all,
             notes_send,
+            notes_copy_text,
             notes_pin,
             notes_unpin,
             notes_pinned,
