@@ -1989,6 +1989,7 @@ fn build_launcher(app: &AppHandle) -> Option<tauri::WebviewWindow> {
                         raw,
                         Box::new(move |event| {
                             use hexbench_core::drop_target::DropEvent;
+                            let mut effect = None;
                             match event {
                                 DropEvent::Enter { paths, x, y, .. } => {
                                     // 拖拽期间自己盯光标，不靠系统的进出事件：光标拖出面板
@@ -2022,6 +2023,8 @@ fn build_launcher(app: &AppHandle) -> Option<tauri::WebviewWindow> {
                                     let _ = app.emit_to("launcher", "launcher-drag-leave", ());
                                 }
                                 DropEvent::Drop { paths, x, y, keys } => {
+                                    // 光标要和真实行为一致：按住 Ctrl 是复制，否则是移动。
+                                    effect = Some(if keys & 0x0008 != 0 { 1 } else { 2 });
                                     let list: Vec<String> = paths
                                         .iter()
                                         .map(|path| path.to_string_lossy().to_string())
@@ -2039,8 +2042,9 @@ fn build_launcher(app: &AppHandle) -> Option<tauri::WebviewWindow> {
                                     );
                                 }
                             }
-                            // 面板里的落点由网页那侧决定，效果用默认的复制。
-                            None
+                            // 面板里的落点由网页那侧决定；光标要和真实行为一致：
+                            // 按住 Ctrl 是复制，否则是移动。
+                            effect
                         }),
                     );
                     match attached {

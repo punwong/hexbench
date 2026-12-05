@@ -3871,6 +3871,10 @@ fn content_signature(frame: &Frame) -> u64 {
             hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
         };
         mix(&frame.path);
+        mix(&frame.title);
+        for crumb in &frame.crumbs {
+            mix(&crumb.name);
+        }
         mix(&frame.zoom.to_string());
         mix(if frame.list { "list" } else { "grid" });
         mix(&frame.sort_key);
