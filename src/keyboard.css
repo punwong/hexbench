@@ -325,3 +325,13 @@ body {
   color: var(--kb-accent-text);
   opacity: 0.75;
 }
+
+/* 纯图标按钮：撑成小方块，图标居中。 */
+.kb-rec,
+.kb-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 26px;
+  height: 24px;
+}

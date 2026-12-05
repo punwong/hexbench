@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import ReactDOM from "react-dom/client";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { Circle, Square, X } from "lucide-react";
 import { MOD_VK, macroLabel, type MacroStep } from "./macros";
 import type { Config, KeyboardMacro } from "./types";
 import "./keyboard.css";
@@ -458,7 +459,11 @@ function Keyboard() {
             className={`kb-rec${recording ? " kb-rec-on" : ""}`}
             onClick={recording ? stopRecord : startRecord}
           >
-            {recording ? "停止录制" : "录制组合键"}
+            {recording ? (
+              <Square size={11} strokeWidth={3} />
+            ) : (
+              <Circle size={11} fill="currentColor" strokeWidth={0} />
+            )}
           </button>
           {(recording || recorded.length > 0) && (
             <span className="kb-recorded">
@@ -496,9 +501,13 @@ function Keyboard() {
             ))}
         </div>
         <div className="kb-tools">
-          <span className="kb-hint">{hotkey ? `${hotkey} 收起` : ""}</span>
-          <button type="button" className="kb-close" onClick={() => void invoke("keyboard_hide")}>
-            收起
+          <button
+            type="button"
+            className="kb-close"
+            title={hotkey ? `收起（${hotkey}）` : "收起"}
+            onClick={() => void invoke("keyboard_hide")}
+          >
+            <X size={14} strokeWidth={2.2} />
           </button>
         </div>
       </div>
