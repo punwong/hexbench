@@ -304,3 +304,24 @@ body {
   background: var(--kb-accent);
   color: var(--kb-accent-text);
 }
+
+/* 键面：上面小字是 Shift 后的符号，下面是大字的基础字符。 */
+.kb-face {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  line-height: 1.05;
+}
+
+.kb-shift {
+  font-size: 9px;
+  color: var(--kb-muted);
+}
+
+.kb-key-armed .kb-shift,
+.kb-key-armed .kb-face {
+  color: var(--kb-accent-text);
+  opacity: 0.75;
+}
