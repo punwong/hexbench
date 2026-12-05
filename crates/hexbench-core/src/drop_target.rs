@@ -58,7 +58,6 @@ const DVASPECT_CONTENT: u32 = 1;
 const TYMED_HGLOBAL: i32 = 1;
 const TYMED_ISTREAM: i32 = 4;
 const DROPEFFECT_COPY: u32 = 1;
-const DROPEFFECT_NONE: u32 = 0;
 
 /// Chromium 系浏览器拖网页图片时用的「虚拟文件」格式名。
 ///
@@ -85,11 +84,6 @@ pub fn set_drag_source(hwnd: isize) {
 
 pub fn clear_drag_source() {
     DRAG_SOURCE.store(0, Ordering::SeqCst);
-}
-
-fn dragging_from(route: isize) -> bool {
-    let source = DRAG_SOURCE.load(Ordering::SeqCst);
-    source != 0 && source == route
 }
 
 /// 外面问：现在是不是我们自己正在往外拖。
@@ -234,15 +228,9 @@ unsafe extern "system" fn drag_enter(
     effect: *mut u32,
 ) -> i32 {
     unsafe {
-        // 自己拖出去的时候，落点判断由外层负责，这里直接拒绝；
-        // 别的窗口（另一个格子）照常接收。
+        // 自己拖出去、又拖回同一个面板（比如把文件拖进分类）时要照常接收：
+        // 以前这里直接拒绝，光标就是「禁止」。
         let route = (*(this as *const Target)).route;
-        if dragging_from(route) {
-            if !effect.is_null() {
-                *effect = DROPEFFECT_NONE;
-            }
-            return S_OK;
-        }
         let paths = paths_from(data);
         let (x, y) = client_point(this, point);
         let chosen = dispatch(route, DropEvent::Enter { paths, x, y, keys });
@@ -261,12 +249,6 @@ unsafe extern "system" fn drag_over(
 ) -> i32 {
     unsafe {
         let route = (*(this as *const Target)).route;
-        if dragging_from(route) {
-            if !effect.is_null() {
-                *effect = DROPEFFECT_NONE;
-            }
-            return S_OK;
-        }
         let (x, y) = client_point(this, point);
         let chosen = dispatch(route, DropEvent::Over { x, y, keys });
         if !effect.is_null() {
@@ -293,12 +275,6 @@ unsafe extern "system" fn drop_item(
 ) -> i32 {
     unsafe {
         let route = (*(this as *const Target)).route;
-        if dragging_from(route) {
-            if !effect.is_null() {
-                *effect = DROPEFFECT_NONE;
-            }
-            return S_OK;
-        }
         let (x, y) = client_point(this, point);
         let paths = drop_paths(data);
         let chosen = dispatch(route, DropEvent::Drop { paths, x, y, keys });
