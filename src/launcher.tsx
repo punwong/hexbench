@@ -626,7 +626,14 @@ function Launcher() {
     const dropInto = (x: number, y: number, paths: string[], copy: boolean) => {
       // 同一次拖放有可能被两条路径报回来（拖拽结束时的兜底判断、面板自己的
       // 拖放目标）。只认第一次：第二次的源文件已经不在了，会白弹一个错误。
-      const key = paths.join("|");
+      const point = toClient(x, y);
+      const folder = folderAtClient(point.x, point.y);
+      const side = sideAtClient(point.x, point.y);
+      const crumb = crumbAtClient(point.x, point.y);
+      const dest = crumb || side?.path || folder?.path || currentDirRef.current;
+      // 去重键要带上目标目录：同一批文件 800ms 内先后放进两个分类是两次真实的
+      // 操作，只按路径去重会把第二次吞掉。
+      const key = `${paths.join("|")}@${dest ?? ""}`;
       const now = Date.now();
       if (key === lastDropRef.current.key && now - lastDropRef.current.at < 800) return;
       lastDropRef.current = { key, at: now };
@@ -634,18 +641,13 @@ function Launcher() {
       setLoadTick((tick) => tick + 1);
       setDropTarget(null);
       setDropCrumb(null);
-      const point = toClient(x, y);
       // 收藏视图里拖进来的是图片：落到卡片上就追加，落到空白就新建一条。
       // 绝不能走下面的 launcher_move_into——浏览器的临时文件会被搬走。
       if (noteDropRef.current(point.x, point.y, paths)) {
         setNoteDrop(null);
         return;
       }
-      const folder = folderAtClient(point.x, point.y);
-      const side = sideAtClient(point.x, point.y);
       // 面包屑优先：拖到「上一级」那一段上松手，就移进那一层。
-      const dest =
-        crumbAtClient(point.x, point.y) || side?.path || folder?.path || currentDirRef.current;
       if (!dest) return;
       void invoke(copy ? "launcher_copy_into" : "launcher_move_into", { dest, paths })
         .then(() => {
@@ -894,6 +896,8 @@ function Launcher() {
   useEffect(() => {
     currentDirRef.current = currentDir;
     void invoke("launcher_set_drop_target", { path: currentDir || null }).catch(() => {});
+    // 让后端的 watcher 也盯住这一层：停在子目录时外部增删文件也能刷新。
+    void invoke("launcher_watch_dir", { path: currentDir || null }).catch(() => {});
   }, [currentDir]);
 
   // 文件夹变化 / 面板重新呼出：刷新。
