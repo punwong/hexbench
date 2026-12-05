@@ -223,6 +223,20 @@ function NoteApp() {
     };
   }, [label, load]);
 
+  // 拖进来的图片：追加到这条便签（和呼出面板里拖图进便签是同一条路）。
+  useEffect(() => {
+    const id = label.replace(/^note-/, "");
+    const stop = listen<{ id: string; paths: string[] }>("note-dropped", (event) => {
+      if (event.payload.id !== id || !event.payload.paths.length) return;
+      void invoke("notes_import_images", { noteId: id, paths: event.payload.paths })
+        .then(() => load(true))
+        .catch(() => undefined);
+    });
+    return () => {
+      void stop.then((unlisten) => unlisten());
+    };
+  }, [label, load]);
+
   // 移动 / 改大小：防抖记下几何，下次启动原样摆回来。
   useEffect(() => {
     const win = getCurrentWindow();

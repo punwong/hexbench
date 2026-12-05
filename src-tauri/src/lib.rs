@@ -4809,7 +4809,10 @@ fn run_file_drag(app: &AppHandle, label: &str, targets: &[PathBuf]) -> Result<u3
 
     // 松手时如果还在面板里、而且左键已经松开（不是 Esc 取消），就把落点交给界面：
     // 落在文件夹上 = 移进去，落在空白 = 放进当前目录。
-    if !hexbench_core::sys::left_button_down() {
+    // DoDragDrop 返回 0 表示这次拖拽被取消了（Esc、或者落点不接受），
+    // 这时即使光标还在面板上也不能再移文件。
+    let dragged = result.as_ref().copied().unwrap_or(0) != 0;
+    if dragged && !hexbench_core::sys::left_button_down() {
         if let Some((left, top, width, height)) = frame {
             let (x, y) = hexbench_core::sys::cursor_position();
             if x >= left && y >= top && x < left + width && y < top + height {
@@ -5479,6 +5482,18 @@ fn fence_watch_path(id: String, path: String) {
     }
 }
 
+/// 面板当前浏览的目录：前端在导航时告诉后端，watcher 把它一起监听，
+/// 否则停在子目录里时，外部程序往这里增删文件面板不会刷新。
+static LAUNCHER_WATCH_DIR: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);
+
+#[tauri::command]
+fn launcher_watch_dir(path: Option<String>) {
+    let mut slot = LAUNCHER_WATCH_DIR
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    *slot = path.filter(|value| !value.trim().is_empty()).map(PathBuf::from);
+}
+
 fn spawn_launcher_watcher(app: AppHandle) {
     thread::spawn(move || {
         use notify::{RecursiveMode, Watcher};
@@ -5507,6 +5522,12 @@ fn spawn_launcher_watcher(app: AppHandle) {
                 for folder in &shared.config.launcher.folders {
                     if !folder.trim().is_empty() {
                         list.push(PathBuf::from(folder));
+                    }
+                }
+                // 面板当前浏览的子目录也算一处。
+                if let Ok(slot) = LAUNCHER_WATCH_DIR.lock() {
+                    if let Some(dir) = slot.as_ref() {
+                        list.push(dir.clone());
                     }
                 }
                 // 桌面格子绑定的文件夹也一起看：拖进去的文件要立刻出现在格子里。
@@ -9238,6 +9259,7 @@ pub fn run() {
             open_settings,
             take_pending_page,
             launcher_set_drop_target,
+            launcher_watch_dir,
             notes_list,
             notes_read,
             notes_create,
@@ -9528,6 +9550,22 @@ pub fn run() {
                             }
                         }
                     }
+                }
+                // 钉在桌面上的便签：拖图片进来就追加到这条便签。
+                if window.label().starts_with("note-") {
+                    if let tauri::DragDropEvent::Drop { paths, .. } = &drop {
+                        let list: Vec<String> = paths
+                            .iter()
+                            .map(|path| path.to_string_lossy().to_string())
+                            .collect();
+                        let id = window.label().trim_start_matches("note-").to_string();
+                        let _ = window.app_handle().emit_to(
+                            window.label(),
+                            "note-dropped",
+                            serde_json::json!({ "id": id, "paths": list }),
+                        );
+                    }
+                    return;
                 }
                 if window.label() == "launcher" {
                     // 拖到面板上时，把坐标交给界面：由它判断落点在哪个格子上
