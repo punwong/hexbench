@@ -53,6 +53,8 @@ const MODIFIER_VK: Record<Modifier, number> = {
 
 type KeyDef = {
   label: string;
+  /** 按住 Shift 时这个键上的符号（和真实键盘一样印在键面上）。 */
+  shiftLabel?: string;
   vk: number;
   /** 宽度，单位是一个标准键。 */
   units?: number;
@@ -62,7 +64,12 @@ type KeyDef = {
 
 type Row = KeyDef[];
 
-const key = (label: string, vk: number, units = 1): KeyDef => ({ label, vk, units });
+const key = (label: string, vk: number, units = 1, shiftLabel?: string): KeyDef => ({
+  label,
+  shiftLabel,
+  vk,
+  units,
+});
 const mod = (label: string, modifier: Modifier, units = 1): KeyDef => ({
   label,
   vk: MODIFIER_VK[modifier],
@@ -92,19 +99,19 @@ const mainRows: Row[] = [
     key("Del", VK.del),
   ],
   [
-    key("`", 0xc0),
-    key("1", 0x31),
-    key("2", 0x32),
-    key("3", 0x33),
-    key("4", 0x34),
-    key("5", 0x35),
-    key("6", 0x36),
-    key("7", 0x37),
-    key("8", 0x38),
-    key("9", 0x39),
-    key("0", 0x30),
-    key("-", 0xbd),
-    key("=", 0xbb),
+    key("`", 0xc0, 1, "~"),
+    key("1", 0x31, 1, "!"),
+    key("2", 0x32, 1, "@"),
+    key("3", 0x33, 1, "#"),
+    key("4", 0x34, 1, "$"),
+    key("5", 0x35, 1, "%"),
+    key("6", 0x36, 1, "^"),
+    key("7", 0x37, 1, "&"),
+    key("8", 0x38, 1, "*"),
+    key("9", 0x39, 1, "("),
+    key("0", 0x30, 1, ")"),
+    key("-", 0xbd, 1, "_"),
+    key("=", 0xbb, 1, "+"),
     key("Backspace", VK.backspace, 2),
   ],
   [
@@ -119,9 +126,9 @@ const mainRows: Row[] = [
     letter("i"),
     letter("o"),
     letter("p"),
-    key("[", 0xdb),
-    key("]", 0xdd),
-    key("\\", 0xdc, 1.5),
+    key("[", 0xdb, 1, "{"),
+    key("]", 0xdd, 1, "}"),
+    key("\\", 0xdc, 1.5, "|"),
   ],
   [
     key("Caps", VK.caps, 1.75),
@@ -134,8 +141,8 @@ const mainRows: Row[] = [
     letter("j"),
     letter("k"),
     letter("l"),
-    key(";", 0xba),
-    key("'", 0xde),
+    key(";", 0xba, 1, ":"),
+    key("'", 0xde, 1, '\"'),
     key("Enter", VK.enter, 2.25),
   ],
   [
@@ -147,9 +154,9 @@ const mainRows: Row[] = [
     letter("b"),
     letter("n"),
     letter("m"),
-    key(",", 0xbc),
-    key(".", 0xbe),
-    key("/", 0xbf),
+    key(",", 0xbc, 1, "<"),
+    key(".", 0xbe, 1, ">"),
+    key("/", 0xbf, 1, "?"),
     mod("Shift", "shift", 2.75),
   ],
   [
@@ -219,7 +226,14 @@ function Key({
         onPress(def);
       }}
     >
-      {def.label}
+      {def.shiftLabel ? (
+        <span className="kb-face">
+          <span className="kb-shift">{def.shiftLabel}</span>
+          <span>{def.label}</span>
+        </span>
+      ) : (
+        def.label
+      )}
     </button>
   );
 }
