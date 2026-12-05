@@ -180,6 +180,7 @@ pub fn cache_dir() -> Option<PathBuf> {
 /// 缓存文件名：路径（不分大小写）+ 修改时间（纳秒）做 FNV-1a，稳定且够短。
 /// 以前只用秒，同一秒内被覆盖的同名文件还会拿到旧缩略图。
 fn disk_key(path: &Path, stamp: u64) -> String {
+    let size = std::fs::metadata(path).map(|meta| meta.len()).unwrap_or(0);
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
     let mut mix = |byte: u8| {
         hash ^= byte as u64;
@@ -189,6 +190,11 @@ fn disk_key(path: &Path, stamp: u64) -> String {
         mix(byte);
     }
     for byte in stamp.to_le_bytes() {
+        mix(byte);
+    }
+    // 大小也混进去：FAT/exFAT、网络盘的时间戳精度只有 1–2 秒，
+    // 或者复制时保留了源时间戳，这时光看 mtime 分不出新旧。
+    for byte in size.to_le_bytes() {
         mix(byte);
     }
     format!("{hash:016x}")

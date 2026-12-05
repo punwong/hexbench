@@ -910,6 +910,9 @@ function Launcher() {
     // 目录内容变了：缓存里钉住的文件夹也要作废（见 reload 的注释）。收藏
     // 目录 / 开关也可能刚在设置里改过，顺手重读一遍数量，别等进收藏才更新。
     bind("launcher-changed", () => {
+      // 同名文件可能刚被覆盖：图标缓存只认路径，不清掉就永远显示旧缩略图。
+      // 后端会按「路径 + 纳秒 mtime」给出新 key，没变的文件拿回同一个 key，代价很小。
+      iconRef.current = {};
       void reload(true);
       setLoadTick((tick) => tick + 1);
     });
