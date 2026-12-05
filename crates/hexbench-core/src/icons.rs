@@ -177,7 +177,8 @@ pub fn cache_dir() -> Option<PathBuf> {
     Some(dir)
 }
 
-/// 缓存文件名：路径（不分大小写）+ 修改时间做 FNV-1a，稳定且够短。
+/// 缓存文件名：路径（不分大小写）+ 修改时间（纳秒）做 FNV-1a，稳定且够短。
+/// 以前只用秒，同一秒内被覆盖的同名文件还会拿到旧缩略图。
 fn disk_key(path: &Path, stamp: u64) -> String {
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
     let mut mix = |byte: u8| {
@@ -417,7 +418,7 @@ fn modified_stamp(path: &Path) -> u64 {
         .and_then(|meta| meta.modified())
         .ok()
         .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
-        .map(|delta| delta.as_secs())
+        .map(|delta| delta.as_nanos() as u64)
         .unwrap_or(0)
 }
 
