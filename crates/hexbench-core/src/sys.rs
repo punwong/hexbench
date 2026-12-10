@@ -366,7 +366,8 @@ pub fn set_window_round_region(hwnd: isize, width: i32, height: i32) -> bool {
         // 圆角矩形：页面把窗口区域填满，圆角由区域裁出来——WebView2 会在
         // 区域里补一层默认底色，只有让页面画满区域才看不到那块灰。
         // 半径取高度的 22%（44 高就是 10），1 位区域的锯齿在这个半径下不明显。
-        let radius = ((height as f64 * 0.22).round() as i32).max(2);
+        // 半径取高度的一半 = 胶囊形（扁宽圆角矩形）。
+        let radius = (height / 2).max(2);
         let region = CreateRoundRectRgn(0, 0, width + 1, height + 1, radius, radius);
         if region.is_null() {
             return false;
