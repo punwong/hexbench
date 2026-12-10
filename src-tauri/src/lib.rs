@@ -1499,6 +1499,10 @@ fn show_keyboard_icon(app: &AppHandle) {
         let _ = window.set_position(tauri::PhysicalPosition::new(x, y));
         if let Ok(hwnd) = window.hwnd() {
             let raw = hwnd.0 as isize;
+            // 每次显示都按当前缩放重新裁一次：窗口重建、换了显示器都可能对不上。
+            let scale = window.scale_factor().unwrap_or(1.0);
+            let chip = (KEYBOARD_ICON_CHIP * scale).round() as i32;
+            hexbench_core::sys::set_window_round_region(raw, chip, chip);
             hexbench_core::sys::set_no_activate(raw, true);
             hexbench_core::sys::show_window_no_activate(raw);
         } else {
