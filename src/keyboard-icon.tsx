@@ -51,7 +51,6 @@ function Icon() {
           .catch(() => undefined);
       }}
     >
-      <span>虚拟键盘</span>
       <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
         <rect x="2" y="6" width="20" height="12" rx="2.5" stroke="currentColor" strokeWidth="1.6" />
         <path

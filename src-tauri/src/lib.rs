@@ -1417,13 +1417,12 @@ fn toggle_keyboard(app: &AppHandle) {
         return;
     }
     if let Some(window) = app.get_webview_window(KEYBOARD_LABEL) {
+        // 胶囊是常驻入口，热键只切键盘本身。
         if keyboard_visible(&window) {
-            // 热键是「彻底收掉」：键盘和悬浮图标一起消失。
             hide_keyboard_window(&window);
-            hide_keyboard_icon(app);
             return;
         }
-        hide_keyboard_icon(app);
+        show_keyboard_icon(app);
         reveal_keyboard(app, &window);
         return;
     }
@@ -1524,7 +1523,9 @@ fn hide_keyboard_icon(app: &AppHandle) {
 
 /// 启动时按配置决定要不要摆出悬浮图标。
 fn restore_keyboard_icon(app: &AppHandle) {
-    if keyboard_settings(app).floating_icon {
+    // 胶囊是虚拟键盘的常驻入口：工具开着就一直显示。
+    let settings = keyboard_settings(app);
+    if settings.enabled {
         show_keyboard_icon(app);
     }
 }
@@ -1534,17 +1535,13 @@ fn keyboard_toggle(app: AppHandle) {
     toggle_keyboard(&app);
 }
 
-/// 「收起」按钮 / Esc：键盘收成桌面上的悬浮图标，再点图标能展开回来。
+/// 「关闭」按钮 / Esc：真正关掉键盘；胶囊常驻，点它再展开。
 #[tauri::command]
 fn keyboard_hide(app: AppHandle) {
-    collapse_keyboard(&app);
-}
-
-fn collapse_keyboard(app: &AppHandle) {
     if let Some(window) = app.get_webview_window(KEYBOARD_LABEL) {
         hide_keyboard_window(&window);
     }
-    show_keyboard_icon(app);
+    show_keyboard_icon(&app);
 }
 
 /// 虚拟键盘上的一个键：按下修饰键、敲一下、松开。
@@ -1598,8 +1595,12 @@ fn keyboard_icon_click(app: AppHandle) {
                 size.height as i32,
             ))
         });
-    hide_keyboard_icon(&app);
+    // 胶囊常驻：键盘开着就收起，关着就展开。
     if let Some(window) = app.get_webview_window(KEYBOARD_LABEL) {
+        if keyboard_visible(&window) {
+            hide_keyboard_window(&window);
+            return;
+        }
         reveal_keyboard_from(&app, &window, anchor);
         return;
     }
