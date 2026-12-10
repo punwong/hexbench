@@ -359,11 +359,13 @@ pub fn copy_files_to_clipboard(paths: &[std::path::PathBuf]) -> Result<(), Strin
 /// 胶囊只能开成 136 宽，用窗口区域把它裁成一个 44 的小圆钮，空白部分连
 /// 鼠标点击都不会命中。
 pub fn set_window_round_region(hwnd: isize, width: i32, height: i32) -> bool {
-    use windows_sys::Win32::Graphics::Gdi::{CreateRoundRectRgn, DeleteObject};
+    use windows_sys::Win32::Graphics::Gdi::{CreateRectRgn, DeleteObject};
     use windows_sys::Win32::Graphics::Gdi::SetWindowRgn;
     // SAFETY: 区域句柄交给系统后由系统释放（SetWindowRgn 成功即接管）。
     unsafe {
-        let region = CreateRoundRectRgn(0, 0, width + 1, height + 1, height, height);
+        // 裁成方角矩形：圆的边缘交给页面用 CSS 圆角画（带抗锯齿），
+        // 区域本身是 1 位的、做圆角会有明显锯齿。
+        let region = CreateRectRgn(0, 0, width + 1, height + 1);
         if region.is_null() {
             return false;
         }
