@@ -359,13 +359,15 @@ pub fn copy_files_to_clipboard(paths: &[std::path::PathBuf]) -> Result<(), Strin
 /// 胶囊只能开成 136 宽，用窗口区域把它裁成一个 44 的小圆钮，空白部分连
 /// 鼠标点击都不会命中。
 pub fn set_window_round_region(hwnd: isize, width: i32, height: i32) -> bool {
-    use windows_sys::Win32::Graphics::Gdi::{CreateRectRgn, DeleteObject};
+    use windows_sys::Win32::Graphics::Gdi::{CreateRoundRectRgn, DeleteObject};
     use windows_sys::Win32::Graphics::Gdi::SetWindowRgn;
     // SAFETY: 区域句柄交给系统后由系统释放（SetWindowRgn 成功即接管）。
     unsafe {
-        // 裁成方角矩形：圆的边缘交给页面用 CSS 圆角画（带抗锯齿），
-        // 区域本身是 1 位的、做圆角会有明显锯齿。
-        let region = CreateRectRgn(0, 0, width + 1, height + 1);
+        // 圆角矩形：页面把窗口区域填满，圆角由区域裁出来——WebView2 会在
+        // 区域里补一层默认底色，只有让页面画满区域才看不到那块灰。
+        // 半径取高度的 22%（44 高就是 10），1 位区域的锯齿在这个半径下不明显。
+        let radius = ((height as f64 * 0.22).round() as i32).max(2);
+        let region = CreateRoundRectRgn(0, 0, width + 1, height + 1, radius, radius);
         if region.is_null() {
             return false;
         }
