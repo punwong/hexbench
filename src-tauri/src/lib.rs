@@ -1388,18 +1388,6 @@ fn reveal_keyboard_from(
     // 每次呼出都让页面重新读一遍配置：设置里刚录好的组合键方案，
     // 键盘窗口是常驻的，不重新读就还是旧的按钮列表。
     let _ = window.emit("keyboard-shown", ());
-    // 胶囊跟着键盘走：摆在键盘右下角紧下方，收起后就在那儿，随手能点。
-    if let Some(icon) = app.get_webview_window(KEYBOARD_ICON_LABEL) {
-        let scale = scale_at_cursor(app);
-        let icon_w = (KEYBOARD_ICON_CHIP.0 * scale).round() as i32;
-        let icon_h = (KEYBOARD_ICON_CHIP.1 * scale).round() as i32;
-        let (mut ix, mut iy) = (x + width - icon_w, y + height + 8);
-        if let Some((left, top, right, bottom)) = hexbench_core::sys::work_area_at(cursor_x, cursor_y) {
-            ix = ix.clamp(left, (right - icon_w).max(left));
-            iy = iy.clamp(top, (bottom - icon_h).max(top));
-        }
-        let _ = icon.set_position(tauri::PhysicalPosition::new(ix, iy));
-    }
     log::info!("keyboard: shown");
 }
 
