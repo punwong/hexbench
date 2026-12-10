@@ -1442,11 +1442,22 @@ fn build_keyboard_icon(app: &AppHandle) -> Option<tauri::WebviewWindow> {
     if let Some(stale) = app.get_webview(KEYBOARD_ICON_LABEL) {
         let _ = stale.close();
     }
-    WebviewWindowBuilder::new(
-        app,
-        KEYBOARD_ICON_LABEL,
-        WebviewUrl::App("keyboard-icon.html".into()),
-    )
+    // 开发模式下带上时间戳：WebView2 会缓存页面，改完 CSS 重启还可能看到旧的。
+    let url = if cfg!(debug_assertions) {
+        WebviewUrl::App(
+            format!(
+                "keyboard-icon.html?t={}",
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|value| value.as_millis())
+                    .unwrap_or(0)
+            )
+            .into(),
+        )
+    } else {
+        WebviewUrl::App("keyboard-icon.html".into())
+    };
+    WebviewWindowBuilder::new(app, KEYBOARD_ICON_LABEL, url)
     // 标题留空：悬停时系统会拿窗口标题当提示弹出来，圆钮旁边就会多一块。
     .title("")
     // 网页底色必须是全透明：不然窗口区域那 44×44 会被 WebView2 的默认底色
