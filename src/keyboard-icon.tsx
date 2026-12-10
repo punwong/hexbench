@@ -1,5 +1,5 @@
 import ReactDOM from "react-dom/client";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { invoke } from "@tauri-apps/api/core";
 
@@ -8,7 +8,6 @@ import { invoke } from "@tauri-apps/api/core";
 // 远程软件把键盘抢走时，还能靠它把软键盘叫出来。
 
 function Icon() {
-  const drag = useRef<{ x: number; y: number; moved: boolean } | null>(null);
   // 跟设置里的主题走：暗色主题下胶囊要变成深色，不然太扎眼。
   const [dark, setDark] = useState(false);
   useEffect(() => {
@@ -42,32 +41,14 @@ function Icon() {
       title="虚拟键盘"
       onPointerDown={(event) => {
         if (event.button !== 0) return;
-        (event.target as HTMLElement).setPointerCapture(event.pointerId);
-        // screenX/screenY 是窗口左上角 + 指针位置；记下差值，拖动时反推窗口位置。
-        drag.current = { x: event.screenX, y: event.screenY, moved: false };
-      }}
-      onPointerMove={(event) => {
-        const state = drag.current;
-        if (!state) return;
-        const dx = event.screenX - state.x;
-        const dy = event.screenY - state.y;
-        if (!state.moved && Math.abs(dx) + Math.abs(dy) < 4) return;
-        state.moved = true;
-        const left = Math.round(event.screenX - event.clientX);
-        const top = Math.round(event.screenY - event.clientY);
-        void invoke("keyboard_icon_move", { x: left, y: top }).catch(() => undefined);
-      }}
-      onPointerUp={(event) => {
-        const state = drag.current;
-        drag.current = null;
-        if (!state) return;
-        if (state.moved) {
-          const left = Math.round(event.screenX - event.clientX);
-          const top = Math.round(event.screenY - event.clientY);
-          void invoke("keyboard_icon_save", { x: left, y: top }).catch(() => undefined);
-          return;
-        }
-        void invoke("keyboard_icon_click").catch(() => undefined);
+        event.preventDefault();
+        // 拖动交给后端跟光标挪窗口（这个窗口不抢焦点，前端拿不到可靠的屏幕坐标）；
+        // 没拖动就是一次点击，展开键盘。
+        void invoke<boolean>("keyboard_icon_drag")
+          .then((moved) => {
+            if (!moved) void invoke("keyboard_icon_click").catch(() => undefined);
+          })
+          .catch(() => undefined);
       }}
     >
       <span>虚拟键盘</span>

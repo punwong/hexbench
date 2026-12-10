@@ -1323,6 +1323,16 @@ fn build_keyboard_window(app: &AppHandle) -> Option<tauri::WebviewWindow> {
 /// 把键盘摆到光标旁边（和快捷面板一样「贴着鼠标出现」），并且
 /// 「出现时不抢焦点」——点了键要送到用户原来那个窗口里，抢走焦点就全废了。
 fn reveal_keyboard(app: &AppHandle, window: &tauri::WebviewWindow) {
+    reveal_keyboard_from(app, window, None);
+}
+
+/// `anchor` 是胶囊的矩形：给了就让键盘在它正上方展开（中心对中心），
+/// 没给就贴着鼠标出现。
+fn reveal_keyboard_from(
+    app: &AppHandle,
+    window: &tauri::WebviewWindow,
+    anchor: Option<(i32, i32, i32, i32)>,
+) {
     let (cursor_x, cursor_y) = hexbench_core::sys::cursor_position();
     let scale = scale_at_cursor(app);
     let area = hexbench_core::sys::work_area_at(cursor_x, cursor_y);
@@ -1348,7 +1358,10 @@ fn reveal_keyboard(app: &AppHandle, window: &tauri::WebviewWindow) {
         ),
     };
     let _ = window.set_size(tauri::PhysicalSize::new(width as u32, height as u32));
-    let (mut x, mut y) = (cursor_x - width / 2, cursor_y - height / 2);
+    let (mut x, mut y) = match anchor {
+        Some((ax, ay, aw, _ah)) => (ax + aw / 2 - width / 2, ay - height - 8),
+        None => (cursor_x - width / 2, cursor_y - height / 2),
+    };
     if let Some((left, top, right, bottom)) = area {
         x = x.clamp(left, (right - width).max(left));
         y = y.clamp(top, (bottom - height).max(top));
@@ -1569,20 +1582,75 @@ fn keyboard_send_macro(steps: Vec<hexbench_core::config::KeyboardStep>) -> Resul
     Ok(())
 }
 
-/// 悬浮图标被点了：把键盘展开回来，图标自己先收掉。
+/// 悬浮图标被点了：键盘从胶囊正上方展开，图标自己先收掉。
 #[tauri::command]
 fn keyboard_icon_click(app: AppHandle) {
+    // 先量一下胶囊的位置：展开时键盘要「从胶囊往上长」，中心对中心。
+    let anchor = app
+        .get_webview_window(KEYBOARD_ICON_LABEL)
+        .and_then(|icon| {
+            let position = icon.outer_position().ok()?;
+            let size = icon.inner_size().ok()?;
+            Some((
+                position.x,
+                position.y,
+                size.width as i32,
+                size.height as i32,
+            ))
+        });
     hide_keyboard_icon(&app);
     if let Some(window) = app.get_webview_window(KEYBOARD_LABEL) {
-        reveal_keyboard(&app, &window);
+        reveal_keyboard_from(&app, &window, anchor);
         return;
     }
     let handle = app.clone();
     thread::spawn(move || {
         if let Some(window) = build_keyboard_window(&handle) {
-            reveal_keyboard(&handle, &window);
+            reveal_keyboard_from(&handle, &window, anchor);
         }
     });
+}
+
+/// 胶囊被按住拖动：跟着光标挪窗口，松手存位置。返回是否真的移动过
+/// （没动就是一次点击，前端再去展开键盘）。
+#[tauri::command(async)]
+fn keyboard_icon_drag(app: AppHandle) -> Result<bool, String> {
+    let Some(window) = app.get_webview_window(KEYBOARD_ICON_LABEL) else {
+        return Ok(false);
+    };
+    let start = hexbench_core::sys::cursor_position();
+    let origin = window.outer_position().map_err(|error| error.to_string())?;
+    let mut moved = false;
+    while hexbench_core::sys::left_button_down() {
+        let (x, y) = hexbench_core::sys::cursor_position();
+        let dx = x - start.0;
+        let dy = y - start.1;
+        if !moved && dx.abs() + dy.abs() > 3 {
+            moved = true;
+        }
+        if moved {
+            let _ = window.set_position(tauri::PhysicalPosition::new(origin.x + dx, origin.y + dy));
+        }
+        thread::sleep(Duration::from_millis(12));
+    }
+    if moved {
+        if let Ok(position) = window.outer_position() {
+            let state = app.state::<AppState>();
+            let config = {
+                let mut shared = state
+                    .shared
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                shared.config.keyboard.icon_x = position.x;
+                shared.config.keyboard.icon_y = position.y;
+                shared.config.clone()
+            };
+            if let Err(error) = config::save(&state.config_path, &config) {
+                log::warn!("keyboard icon: save failed: {error}");
+            }
+        }
+    }
+    Ok(moved)
 }
 
 /// 悬浮图标拖动中：只挪窗口，不写盘。
@@ -9259,6 +9327,7 @@ pub fn run() {
     keyboard_send_macro,
     keyboard_lock_state,
     keyboard_icon_click,
+    keyboard_icon_drag,
     keyboard_icon_move,
     keyboard_icon_save,
     keyboard_icon_set,
