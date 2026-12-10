@@ -1,5 +1,6 @@
 import ReactDOM from "react-dom/client";
-import { useRef } from "react";
+import { useEffect, useRef, useState } from "react";
+import { listen } from "@tauri-apps/api/event";
 import { invoke } from "@tauri-apps/api/core";
 
 // 桌面上的悬浮图标：点一下呼出虚拟键盘，按住拖动可以换位置。
@@ -8,10 +9,36 @@ import { invoke } from "@tauri-apps/api/core";
 
 function Icon() {
   const drag = useRef<{ x: number; y: number; moved: boolean } | null>(null);
+  // 跟设置里的主题走：暗色主题下胶囊要变成深色，不然太扎眼。
+  const [dark, setDark] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    const apply = (theme: string) => {
+      const isDark =
+        theme === "dark" ||
+        (theme === "system" && window.matchMedia("(prefers-color-scheme: dark)").matches);
+      if (alive) setDark(isDark);
+    };
+    const load = () => {
+      void invoke<{ config: { ui: { theme: string } } }>("snapshot")
+        .then((snap) => apply(snap.config.ui.theme))
+        .catch(() => undefined);
+    };
+    load();
+    const media = window.matchMedia("(prefers-color-scheme: dark)");
+    const onChange = () => load();
+    media.addEventListener("change", onChange);
+    const unlisten = listen("config-changed", load);
+    return () => {
+      alive = false;
+      media.removeEventListener("change", onChange);
+      void unlisten.then((fn) => fn());
+    };
+  }, []);
 
   return (
     <div
-      className="kb-icon"
+      className={`kb-icon${dark ? " kb-icon-dark" : ""}`}
       title="虚拟键盘"
       onPointerDown={(event) => {
         if (event.button !== 0) return;
