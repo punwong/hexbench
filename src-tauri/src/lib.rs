@@ -1477,7 +1477,7 @@ fn build_keyboard_icon(app: &AppHandle) -> Option<tauri::WebviewWindow> {
     .build()
     .map_err(|error| log::warn!("keyboard icon: build failed: {error}"))
     .ok()
-    .map(|window| {
+    .inspect(|window| {
         if let Ok(hwnd) = window.hwnd() {
             let scale = window.scale_factor().unwrap_or(1.0);
             hexbench_core::sys::set_window_round_region(
@@ -1486,7 +1486,6 @@ fn build_keyboard_icon(app: &AppHandle) -> Option<tauri::WebviewWindow> {
                 (KEYBOARD_ICON_CHIP.1 * scale).round() as i32,
             );
         }
-        window
     })
 }
 
