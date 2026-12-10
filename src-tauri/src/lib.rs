@@ -1423,12 +1423,6 @@ fn toggle_keyboard(app: &AppHandle) {
     });
 }
 
-fn hide_keyboard(app: &AppHandle) {
-    if let Some(window) = app.get_webview_window(KEYBOARD_LABEL) {
-        hide_keyboard_window(&window);
-    }
-}
-
 /// 悬浮图标：一个 44×44 的小窗，点一下呼出键盘，拖着可以换位置。
 fn build_keyboard_icon(app: &AppHandle) -> Option<tauri::WebviewWindow> {
     if let Some(stale) = app.get_webview(KEYBOARD_ICON_LABEL) {
