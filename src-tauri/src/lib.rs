@@ -1500,7 +1500,9 @@ fn keyboard_icon_position(app: &AppHandle) -> (i32, i32, f64) {
     };
     let width = (KEYBOARD_ICON_SIZE.0 * scale).round() as i32;
     let height = (KEYBOARD_ICON_SIZE.1 * scale).round() as i32;
-    if settings.icon_x < 0 || settings.icon_y < 0 {
+    // (0,0) 也当成没摆过：有人把它拖到左上角时存下的就是 0,0，
+    // 之后胶囊就一直缩在屏幕角落、被任务栏压住，看起来像「没出现」。
+    if settings.icon_x <= 0 && settings.icon_y <= 0 {
         return (right - width - 12, bottom - height - 12, scale);
     }
     (
