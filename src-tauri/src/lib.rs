@@ -1276,9 +1276,9 @@ const KEYBOARD_ICON_LABEL: &str = "keyboard-icon";
 const KEYBOARD_SIZE: (f64, f64) = (980.0, 340.0);
 // 系统对窗口有最小宽度（约 136 逻辑像素），小方块的图标会被拉宽成一条，
 // 所以干脆做成 136×44 的胶囊按钮。
-const KEYBOARD_ICON_SIZE: (f64, f64) = (136.0, 44.0);
+const KEYBOARD_ICON_SIZE: (f64, f64) = (136.0, 56.0);
 /// 胶囊真正可见的尺寸（窗口开 136 宽是系统下限，多出来的用窗口区域裁掉）。
-const KEYBOARD_ICON_CHIP: f64 = 44.0;
+const KEYBOARD_ICON_CHIP: f64 = 56.0;
 
 fn keyboard_settings(app: &AppHandle) -> hexbench_core::config::KeyboardSettings {
     let state = app.state::<AppState>();
