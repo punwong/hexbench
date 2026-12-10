@@ -355,6 +355,26 @@ pub fn copy_files_to_clipboard(paths: &[std::path::PathBuf]) -> Result<(), Strin
     Ok(())
 }
 
+/// 把窗口裁成 `width × height` 的圆角区域：Windows 对窗口有最小宽度限制，
+/// 胶囊只能开成 136 宽，用窗口区域把它裁成一个 44 的小圆钮，空白部分连
+/// 鼠标点击都不会命中。
+pub fn set_window_round_region(hwnd: isize, width: i32, height: i32) -> bool {
+    use windows_sys::Win32::Graphics::Gdi::{CreateRoundRectRgn, DeleteObject};
+    use windows_sys::Win32::Graphics::Gdi::SetWindowRgn;
+    // SAFETY: 区域句柄交给系统后由系统释放（SetWindowRgn 成功即接管）。
+    unsafe {
+        let region = CreateRoundRectRgn(0, 0, width + 1, height + 1, height, height);
+        if region.is_null() {
+            return false;
+        }
+        if SetWindowRgn(hwnd as _, region, 1) == 0 {
+            let _ = DeleteObject(region);
+            return false;
+        }
+        true
+    }
+}
+
 /// 把纯文本放进剪贴板（便签的「复制」按钮用）。
 pub fn set_clipboard_text(text: &str) -> Result<(), String> {
     if text.is_empty() {
