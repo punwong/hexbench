@@ -1447,7 +1447,11 @@ fn build_keyboard_icon(app: &AppHandle) -> Option<tauri::WebviewWindow> {
         KEYBOARD_ICON_LABEL,
         WebviewUrl::App("keyboard-icon.html".into()),
     )
-    .title("HexBench 虚拟键盘")
+    // 标题留空：悬停时系统会拿窗口标题当提示弹出来，圆钮旁边就会多一块。
+    .title("")
+    // 网页底色必须是全透明：不然窗口区域那 44×44 会被 WebView2 的默认底色
+    // 填成一块灰白方块，圆钮旁边就像多垫了一块。
+    .background_color(tauri::window::Color(0, 0, 0, 0))
     .additional_browser_args(WEBVIEW_ARGS)
     .inner_size(KEYBOARD_ICON_SIZE.0, KEYBOARD_ICON_SIZE.1)
     .decorations(false)

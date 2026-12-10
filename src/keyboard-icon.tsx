@@ -38,7 +38,6 @@ function Icon() {
   return (
     <div
       className={`kb-icon${dark ? " kb-icon-dark" : ""}`}
-      title="虚拟键盘"
       onPointerDown={(event) => {
         if (event.button !== 0) return;
         event.preventDefault();
