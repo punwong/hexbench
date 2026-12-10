@@ -10,10 +10,10 @@
       #root { height: 100%; }
       /* 窗口本身 136 宽（系统下限），外面用窗口区域裁成 44 的小圆钮：
          页面里只画左边这 44×44，剩下的部分根本不存在。 */
-      #root { display: flex; align-items: flex-start; justify-content: flex-start; width: 56px; height: 56px; overflow: hidden; }
+      #root { display: flex; align-items: flex-start; justify-content: flex-start; width: 44px; height: 44px; border-radius: 50%; overflow: hidden; }
       .kb-icon {
-        width: 56px; height: 56px; display: flex; align-items: center; justify-content: center;
-        border-radius: 28px; background: #ffffff; color: #0d0d0d;
+        width: 44px; height: 44px; display: flex; align-items: center; justify-content: center;
+        border-radius: 22px; background: #ffffff; color: #0d0d0d;
         cursor: grab;
       }
       .kb-icon:active { cursor: grabbing; }
