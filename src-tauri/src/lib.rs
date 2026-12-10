@@ -1405,9 +1405,12 @@ fn toggle_keyboard(app: &AppHandle) {
     }
     if let Some(window) = app.get_webview_window(KEYBOARD_LABEL) {
         if keyboard_visible(&window) {
+            // 热键是「彻底收掉」：键盘和悬浮图标一起消失。
             hide_keyboard_window(&window);
+            hide_keyboard_icon(app);
             return;
         }
+        hide_keyboard_icon(app);
         reveal_keyboard(app, &window);
         return;
     }
@@ -1524,9 +1527,17 @@ fn keyboard_toggle(app: AppHandle) {
     toggle_keyboard(&app);
 }
 
+/// 「收起」按钮 / Esc：键盘收成桌面上的悬浮图标，再点图标能展开回来。
 #[tauri::command]
 fn keyboard_hide(app: AppHandle) {
-    hide_keyboard(&app);
+    collapse_keyboard(&app);
+}
+
+fn collapse_keyboard(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window(KEYBOARD_LABEL) {
+        hide_keyboard_window(&window);
+    }
+    show_keyboard_icon(app);
 }
 
 /// 虚拟键盘上的一个键：按下修饰键、敲一下、松开。
@@ -1564,10 +1575,20 @@ fn keyboard_send_macro(steps: Vec<hexbench_core::config::KeyboardStep>) -> Resul
     Ok(())
 }
 
-/// 悬浮图标被点了：呼出 / 收起键盘。
+/// 悬浮图标被点了：把键盘展开回来，图标自己先收掉。
 #[tauri::command]
 fn keyboard_icon_click(app: AppHandle) {
-    toggle_keyboard(&app);
+    hide_keyboard_icon(&app);
+    if let Some(window) = app.get_webview_window(KEYBOARD_LABEL) {
+        reveal_keyboard(&app, &window);
+        return;
+    }
+    let handle = app.clone();
+    thread::spawn(move || {
+        if let Some(window) = build_keyboard_window(&handle) {
+            reveal_keyboard(&handle, &window);
+        }
+    });
 }
 
 /// 悬浮图标拖动中：只挪窗口，不写盘。
