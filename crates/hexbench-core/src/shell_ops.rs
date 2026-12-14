@@ -89,12 +89,16 @@ pub fn move_into(sources: &[PathBuf], dest: &Path) -> Result<usize, String> {
         operation.PerformOperations().map_err(|error| error.to_string())?;
         if operation
             .GetAnyOperationsAborted()
-            .map(|value| value.as_bool())
-            .unwrap_or(false)
+            .map_err(|error| error.to_string())?
+            .as_bool()
         {
             return Err("操作已取消".to_string());
         }
-        Ok(queued)
+        // 跳过的冲突项仍在源目录，不能当作成功，也不能再次搬运。
+        let moved = sources.iter().filter(|path| {
+            matches!(std::fs::symlink_metadata(path), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
+        }).count();
+        Ok(moved)
     }
 }
 
@@ -121,8 +125,8 @@ pub fn rename(path: &Path, new_name: &str) -> Result<(), String> {
             .map_err(|error| error.to_string())?;
         if operation
             .GetAnyOperationsAborted()
-            .map(|value| value.as_bool())
-            .unwrap_or(false)
+            .map_err(|error| error.to_string())?
+            .as_bool()
         {
             return Err("改名被取消".to_string());
         }
@@ -159,8 +163,8 @@ pub fn trash(sources: &[PathBuf]) -> Result<usize, String> {
         operation.PerformOperations().map_err(|error| error.to_string())?;
         if operation
             .GetAnyOperationsAborted()
-            .map(|value| value.as_bool())
-            .unwrap_or(false)
+            .map_err(|error| error.to_string())?
+            .as_bool()
         {
             return Err("操作已取消".to_string());
         }
@@ -206,8 +210,8 @@ pub fn trash_quiet(sources: &[PathBuf]) -> Result<usize, String> {
         operation.PerformOperations().map_err(|error| error.to_string())?;
         if operation
             .GetAnyOperationsAborted()
-            .map(|value| value.as_bool())
-            .unwrap_or(false)
+            .map_err(|error| error.to_string())?
+            .as_bool()
         {
             return Err("操作已取消".to_string());
         }
@@ -245,8 +249,8 @@ pub fn copy_into(sources: &[PathBuf], dest: &Path) -> Result<usize, String> {
         operation.PerformOperations().map_err(|error| error.to_string())?;
         if operation
             .GetAnyOperationsAborted()
-            .map(|value| value.as_bool())
-            .unwrap_or(false)
+            .map_err(|error| error.to_string())?
+            .as_bool()
         {
             return Err("操作已取消".to_string());
         }
@@ -482,7 +486,9 @@ pub fn paste_into(dest: &Path) -> Result<usize, String> {
         let moved = move_into(&paths, dest)?;
         log::info!("paste: moved {moved}");
         // 剪切完成后清空剪贴板，和资源管理器一致。
-        clipboard_clear();
+        if moved == paths.len() {
+            clipboard_clear();
+        }
         Ok(moved)
     } else {
         let copied = copy_into(&paths, dest)?;

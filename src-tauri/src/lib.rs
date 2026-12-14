@@ -606,62 +606,6 @@ fn overlay_zones(state: State<'_, AppState>) -> OverlayPayload {
 
 
 
-/// 把一批文件移动进某个目录：同盘是 rename（瞬间），跨盘退化成复制后删除。
-/// 重名自动变成 `文件 (1).txt`，和资源管理器一致。
-fn move_paths_into(dir: &std::path::Path, paths: &[std::path::PathBuf]) -> usize {
-    if std::fs::create_dir_all(dir).is_err() {
-        log::warn!("move: cannot create {}", dir.display());
-        return 0;
-    }
-    // 已经在目标目录里 / 把自己拖进自己的，先剔掉。
-    let sources: Vec<std::path::PathBuf> = paths
-        .iter()
-        .filter(|path| path.parent() != Some(dir) && path.as_path() != dir)
-        .cloned()
-        .collect();
-    if sources.is_empty() {
-        return 0;
-    }
-    // 文件从哪儿搬到哪儿进日志：出了「文件怎么不见了」能对着查。
-    log::info!("move: {} item(s) -> {}: {:?}", sources.len(), dir.display(), sources);
-    // 交给 Shell：跨盘、进度条、重名询问、长路径都由它处理。
-    match hexbench_core::shell_ops::move_into(&sources, dir) {
-        Ok(count) => return count,
-        Err(error) => log::warn!("move: shell 失败（{error}），退回手写逻辑"),
-    }
-    let mut moved = 0;
-    for source in paths {
-        // 已经在目标目录里：不动，否则会复制成「文件 (1).txt」。
-        // 也不能把自己拖进自己。
-        if source.parent() == Some(dir) || source == dir {
-            continue;
-        }
-        let Some(name) = source.file_name() else {
-            continue;
-        };
-        // 兜底路径不替用户决定：重名就跳过，绝不静默覆盖。
-        let target = dir.join(name);
-        if target.exists() {
-            log::warn!("move: {} 已存在，跳过", target.display());
-            continue;
-        }
-        let ok = std::fs::rename(source, &target).is_ok() || {
-            let copied = source.is_file() && std::fs::copy(source, &target).is_ok();
-            if copied {
-                let _ = std::fs::remove_file(source);
-            }
-            copied
-        };
-        if ok {
-            moved += 1;
-        } else {
-            log::warn!("move: could not take {}", source.display());
-        }
-    }
-    moved
-}
-
-
 fn open_overlay(app: &AppHandle) -> Result<(), String> {
     let state = app.state::<AppState>();
     let (monitors, regions, trigger) = {
@@ -3744,9 +3688,10 @@ fn launcher_move_into(dest: String, paths: Vec<String>, app: AppHandle) -> Resul
         log::warn!("launcher: nothing to move, sources are gone: {paths:?}");
         return Err("文件已经不在了".to_string());
     }
-    // 移动前先看目标目录里有没有同名文件：重名时系统会自己改名
-    // （「xxx - 副本.txt」），我们不知道它最终叫什么。拿不准的那一项就不记
-    // 撤销——总比 Ctrl+Z 把目录里本来就有、同名的那个文件搬回源位置强。
+    // 整批只交给 Shell 一次。取消和部分失败都不能重试，已完成的项仍应可撤销。
+    let sources: Vec<_> = sources.into_iter()
+        .filter(|source| source.parent() != Some(dir.as_path()) && source != &dir)
+        .collect();
     let expected: Vec<(PathBuf, PathBuf)> = sources
         .iter()
         .filter_map(|source| {
@@ -3755,7 +3700,7 @@ fn launcher_move_into(dest: String, paths: Vec<String>, app: AppHandle) -> Resul
             (!target.exists()).then(|| (target, source.clone()))
         })
         .collect();
-    let moved = move_paths_into(&dir, &sources);
+    let result = hexbench_core::shell_ops::move_into(&sources, &dir);
     // 记下「新位置 ← 旧位置」，撤销时搬回去。只记真正移动成功、
     // 而且目标名没有被系统改过的。
     let pairs: Vec<(PathBuf, PathBuf)> = expected
@@ -3765,9 +3710,8 @@ fn launcher_move_into(dest: String, paths: Vec<String>, app: AppHandle) -> Resul
     if !pairs.is_empty() {
         push_undo(UndoOp::Move(pairs));
     }
-    log::info!("launcher: moved {moved} item(s) into {}", dir.display());
     let _ = app.emit("launcher-changed", ());
-    Ok(moved)
+    result
 }
 /// 把文件复制进某个文件夹（按住 Ctrl 拖进来时用）。
 #[tauri::command(async)]
@@ -6075,7 +6019,7 @@ fn native_host(app: &AppHandle) -> Option<Arc<hexbench_fence::NativeFences>> {
         hexbench_fence::Event::RunRules { id } => {
             let handle = handle.clone();
             thread::spawn(move || {
-            let dto = run_rule_box(&handle, &id);
+            let dto = run_rule_box(&handle, &id, false);
             log::info!(
                 "native fence {id}: 立即整理 matched={} moved={}",
                 dto.matched,
@@ -7642,8 +7586,11 @@ fn fence_delete(id: String, mode: Option<String>, app: AppHandle) -> Result<(), 
                 Some("release") => {
                     let dest = hexbench_core::sys::desktop_dir()
                         .ok_or("找不到桌面目录")?;
-                    hexbench_core::shell_ops::move_into(&entries, &dest)
+                    let moved = hexbench_core::shell_ops::move_into(&entries, &dest)
                         .map_err(|error| format!("把文件移到桌面失败：{error}"))?;
+                    if moved != entries.len() {
+                        return Err("部分文件未移出，已保留收纳盒".into());
+                    }
                 }
                 Some("purge") => {
                     hexbench_core::shell_ops::trash(&entries)
@@ -7813,7 +7760,14 @@ fn rule_box_stores(app: &AppHandle) -> Vec<PathBuf> {
 
 /// 按规则整理一格。移动走 `launcher_move_into`：撞名自动编号、记撤销、
 /// 广播刷新，和手动拖进去是同一条路。
-fn run_rule_box(app: &AppHandle, id: &str) -> RuleRunDto {
+fn automatic_rules_enabled(app: &AppHandle, id: &str) -> bool {
+    let desktop = desktop_snapshot(app);
+    desktop.enabled && desktop.fences.iter().any(|fence| {
+        fence.id == id && fence.is_bucket() && fence.rules_auto
+    })
+}
+
+fn run_rule_box(app: &AppHandle, id: &str, automatic: bool) -> RuleRunDto {
     let Some(fence) = desktop_snapshot(app)
         .fences
         .into_iter()
@@ -7834,6 +7788,9 @@ fn run_rule_box(app: &AppHandle, id: &str) -> RuleRunDto {
     }
     let mut moved = 0;
     for (subdir, paths) in groups {
+        if automatic && !automatic_rules_enabled(app, id) {
+            break;
+        }
         let mut dest = PathBuf::from(&fence.path);
         if !subdir.trim().is_empty() {
             dest.push(subdir.trim());
@@ -7843,7 +7800,10 @@ fn run_rule_box(app: &AppHandle, id: &str) -> RuleRunDto {
         }
         match launcher_move_into(dest.to_string_lossy().to_string(), paths, app.clone()) {
             Ok(count) => moved += count,
-            Err(error) => log::warn!("fence {id}: rule move failed: {error}"),
+            Err(error) => {
+                log::warn!("fence {id}: 停止本轮整理：{error}");
+                break;
+            }
         }
     }
     if moved > 0 {
@@ -7866,7 +7826,7 @@ fn fence_rule_preview(id: String, app: AppHandle) -> Vec<RuleMatchDto> {
 
 #[tauri::command(async)]
 fn fence_rule_run(id: String, app: AppHandle) -> RuleRunDto {
-    run_rule_box(&app, &id)
+    run_rule_box(&app, &id, false)
 }
 
 /// 等源目录安静下来再整理：解压 / 批量复制会连发几百个事件，边收边发容易撞名。
@@ -7938,15 +7898,8 @@ fn spawn_rule_engine(app: AppHandle) {
                 ready
             };
             for id in due {
-                // 没开桌面格子 / 格子被删了就跳过（下次启动会重新排）。
-                let desktop = desktop_snapshot(&app);
-                let exists = desktop.enabled
-                    && desktop
-                        .fences
-                        .iter()
-                        .any(|fence| fence.id == id && fence.is_bucket());
-                if exists {
-                    let _ = run_rule_box(&app, &id);
+                if automatic_rules_enabled(&app, &id) {
+                    let _ = run_rule_box(&app, &id, true);
                 }
             }
         }
@@ -8618,9 +8571,8 @@ fn selftest_launcher_files(app: &AppHandle) -> String {
         }};
     }
 
-    let raw = std::env::temp_dir().join("hexbench-fileset");
-    let _ = std::fs::remove_dir_all(&raw);
-    if let Err(error) = std::fs::create_dir_all(&raw) {
+    let raw = std::env::temp_dir().join(format!("hexbench-fileset-{}-{}", std::process::id(), now_millis()));
+    if let Err(error) = std::fs::create_dir(&raw) {
         return format!("files: FAIL setup — {error}\n");
     }
     // `%TEMP%` 可能是 8.3 短路径，回收站里记的是长路径，统一成长路径。
@@ -8764,31 +8716,7 @@ fn selftest_launcher_files(app: &AppHandle) -> String {
         .arg(&hidden_file)
         .status();
 
-    // 撞名时自动编号（和资源管理器一样变成「xxx - 副本.txt」），不能覆盖。
-    let clash_dest = base.join("撞名目标");
-    let _ = std::fs::create_dir_all(&clash_dest);
-    let _ = std::fs::write(clash_dest.join("同名.txt"), "原有的");
-    let clash_src = base.join("同名.txt");
-    let _ = std::fs::write(&clash_src, "新来的");
-    let clash = launcher_move_into(
-        clash_dest.to_string_lossy().to_string(),
-        vec![clash_src.to_string_lossy().to_string()],
-        app.clone(),
-    );
-    let clash_names: Vec<String> = std::fs::read_dir(&clash_dest)
-        .map(|entries| {
-            entries
-                .map(|entry| entry.unwrap().file_name().to_string_lossy().to_string())
-                .collect()
-        })
-        .unwrap_or_default();
-    check!(
-        "collision-rename",
-        clash.as_ref().is_ok_and(|count| *count == 1)
-            && clash_names.len() == 2
-            && std::fs::read_to_string(clash_dest.join("同名.txt")).unwrap_or_default() == "原有的",
-        "{clash_names:?}"
-    );
+    // 重名弹出系统确认框，须在独立测试桌面人工验证替换、跳过和取消。
 
     // 大目录不再截断（面板那边是虚拟滚动 + 流式分页）。
     let many = base.join("很多");
