@@ -68,6 +68,9 @@ pub struct Config {
     pub profiles: ProfileSettings,
     /// 虚拟键盘。
     pub keyboard: KeyboardSettings,
+    // 保留旧快捷语直到完成独立归档。只写本机，上传、快照和诊断时清除。
+    #[serde(rename = "phrases", skip_serializing_if = "Option::is_none")]
+    pub legacy_phrases: Option<serde_json::Value>,
     pub sync: SyncSettings,
     pub updates: UpdateSettings,
     pub ui: UiSettings,
@@ -86,6 +89,7 @@ impl Default for Config {
             desktop: DesktopSettings::default(),
             profiles: ProfileSettings::default(),
             keyboard: KeyboardSettings::default(),
+            legacy_phrases: None,
             sync: SyncSettings::default(),
             updates: UpdateSettings::default(),
             ui: UiSettings::default(),
@@ -872,7 +876,7 @@ pub struct KeyboardSettings {
     pub hotkey: String,
     /// 桌面上放一个能拖动的悬浮图标，点它也能呼出。
     pub floating_icon: bool,
-    /// 悬浮图标的位置（物理像素）；-1 表示还没摆过，用默认的右下角。
+    /// 悬浮图标的位置（物理像素）；(-1, -1) 表示还没摆过，用默认的右下角。
     pub icon_x: i32,
     pub icon_y: i32,
     /// 右侧带数字小键盘。
@@ -888,7 +892,7 @@ impl Default for KeyboardSettings {
         Self {
             enabled: true,
             hotkey: "Alt+3".to_string(),
-            floating_icon: false,
+            floating_icon: true,
             icon_x: -1,
             icon_y: -1,
             numpad: true,
@@ -1003,9 +1007,88 @@ fn migrate(config: &mut Config) {
             .push(config.launcher.legacy_folder.clone());
     }
     config.launcher.legacy_folder.clear();
-    // schema 2 → 3：去掉「常用语」浮窗，换成呼出面板里的「收藏」。旧配置里的
-    // `phrases` 和 `hotkeys.phrasesPanel` 由 serde 直接忽略，下次保存就自然消失；
-    // 新加的 `notes` 段缺失时走默认值，不需要搬数据。
+}
+
+/// 老版快捷语独立归档，文件存在但内容不同时保留原字段，不覆盖用户备份。
+pub fn archive_phrases(path: &Path, config: &mut Config) -> io::Result<()> {
+    let Some(phrases) = &config.legacy_phrases else { return Ok(()) };
+    let archive = path.with_file_name("hexbench-phrases-v2.json");
+    let data = serde_json::to_vec_pretty(phrases).map_err(io::Error::other)?;
+    match fs::OpenOptions::new().create_new(true).write(true).open(&archive) {
+        Ok(mut file) => {
+            file.write_all(&data)?;
+            file.sync_all()?;
+        }
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists && fs::read(&archive)? == data => {}
+        Err(e) => return Err(e),
+    }
+    config.legacy_phrases = None;
+    Ok(())
+}
+
+/// 只接受设置页实际编辑的字段，其余字段始终来自当前后台状态。
+pub fn apply_patch(live: &Config, patch: &serde_json::Value) -> Result<Config, String> {
+    let mut next = serde_json::to_value(live).map_err(|e| e.to_string())?;
+    for (section, change) in patch.as_object().ok_or("设置格式无效")? {
+        if section == "enabled" {
+            next[section] = change.clone();
+            continue;
+        }
+        if !matches!(section.as_str(), "trigger" | "guard" | "hotkeys" | "launcher" | "notes"
+            | "desktop" | "profiles" | "keyboard" | "updates" | "ui") {
+            return Err(format!("未知设置项 {section}"));
+        }
+        for (field, value) in change.as_object().ok_or("设置分组格式无效")? {
+            if matches!((section.as_str(), field.as_str()),
+                ("keyboard", "iconX" | "iconY") | ("desktop", "fences") | ("notes", "pinned")
+                | ("profiles", "items" | "active")) {
+                return Err(format!("此设置由后台管理 {section}.{field}"));
+            }
+            if next[section].get(field).is_none() {
+                return Err(format!("未知设置项 {section}.{field}"));
+            }
+            next[section][field] = value.clone();
+        }
+    }
+    serde_json::from_value(next).map_err(|error| error.to_string())
+}
+
+#[cfg(test)]
+mod patch_tests {
+    use super::*;
+
+    #[test]
+    fn legacy_archive_is_idempotent_and_never_overwrites_another_copy() {
+        let path = std::env::temp_dir().join(format!("hexbench-archive-{}-{}", std::process::id(),
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        fs::create_dir(&path).unwrap();
+        let file = path.join("config.json");
+        let mut live = Config { legacy_phrases: Some(serde_json::json!({"items":[{"text":"keep"}]})), ..Config::default() };
+        let mut duplicate = live.clone();
+        archive_phrases(&file, &mut live).unwrap();
+        archive_phrases(&file, &mut duplicate).unwrap();
+        assert!(live.legacy_phrases.is_none());
+        live.legacy_phrases = Some(serde_json::json!({"items":[]}));
+        assert!(archive_phrases(&file, &mut live).is_err());
+        assert!(live.legacy_phrases.is_some());
+        let saved = path.join("hexbench-phrases-v2.json");
+        assert!(fs::read_to_string(&saved).unwrap().contains("keep"));
+        fs::remove_file(saved).unwrap();
+        fs::remove_dir(path).unwrap();
+    }
+
+    #[test]
+    fn patches_preserve_runtime_fields_and_reject_invalid_types() {
+        let mut live = Config::default();
+        live.keyboard.icon_x = -720;
+        live.sync.password = "protected".into();
+        let changed = apply_patch(&live, &serde_json::json!({"keyboard":{"sizePercent":55}})).unwrap();
+        assert_eq!(changed.keyboard.icon_x, -720);
+        assert_eq!(changed.keyboard.size_percent, 55);
+        assert_eq!(changed.sync, live.sync);
+        assert!(apply_patch(&live, &serde_json::json!({"keyboard":{"iconX":0}})).is_err());
+        assert!(apply_patch(&live, &serde_json::json!({"enabled":"false"})).is_err());
+    }
 }
 
 /// 解析不了的文件不删也不覆盖，改名留档，免得用户以为配置丢了。

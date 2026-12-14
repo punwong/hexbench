@@ -175,11 +175,12 @@ const arrowRow: Row = [
   mod("Ctrl", "ctrl", 1.25),
   mod("Win", "win", 1.25),
   mod("Alt", "alt", 1.25),
-  key("Space", VK.space, 6.25),
+  key("Space", VK.space, 4.75),
   mod("Alt", "alt", 1.25),
   mod("Ctrl", "ctrl", 1.25),
   key("←", VK.left),
   key("↑", VK.up),
+  key("↓", VK.down),
   key("→", VK.right),
 ];
 
@@ -223,6 +224,7 @@ function Key({
       className={`kb-key${state === "pending" ? " kb-key-armed" : ""}${state === "locked" ? " kb-key-armed kb-key-locked" : ""}${def.modifier ? " kb-key-mod" : ""}`}
       style={{ flexGrow: def.units ?? 1 }}
       onPointerDown={(event) => {
+        if (event.button !== 0) return;
         event.preventDefault();
         onPress(def);
       }}
@@ -250,31 +252,34 @@ function Keyboard() {
   const [recorded, setRecorded] = useState<MacroStep[]>([]);
   const recordingRef = useRef(false);
   recordingRef.current = recording;
-  // 最近一次读到的配置：保存临时记录时要整份写回去。
-  const configRef = useRef<Config | null>(null);
+  const [saveError, setSaveError] = useState("");
+  const [visible, setVisible] = useState(true);
   useEffect(() => {
     let alive = true;
+    const media = window.matchMedia("(prefers-color-scheme: dark)");
     const load = () => {
       void invoke<{
         config: Config;
       }>("snapshot")
         .then((snap) => {
           if (!alive) return;
-          configRef.current = snap.config;
           setShowNumpad(snap.config.keyboard.numpad);
-          setHotkey(snap.config.keyboard.hotkey || "Alt+3");
+          setHotkey(snap.config.keyboard.hotkey);
           setMacros(snap.config.keyboard.macros ?? []);
-          setDark(snap.config.ui.theme === "dark");
+          setDark(snap.config.ui.theme === "dark" || (snap.config.ui.theme === "system" && media.matches));
         })
         .catch(() => undefined);
     };
     load();
+    media.addEventListener("change", load);
     const stops: Promise<() => void>[] = [
       listen("config-changed", load),
-      listen("keyboard-shown", load),
+      listen("keyboard-shown", () => { setVisible(true); load(); }),
+      listen("keyboard-hidden", () => { setVisible(false); }),
     ];
     return () => {
       alive = false;
+      media.removeEventListener("change", load);
       for (const stop of stops) void stop.then((fn) => fn());
     };
   }, []);
@@ -335,7 +340,7 @@ function Keyboard() {
         } else {
           setMods((current) => ({ ...current, [modifier]: "off" }));
           // 松开锁定 = 单独按了一下这个修饰键。
-          tapMod(modifier);
+          if (!recordingRef.current) tapMod(modifier);
         }
         return;
       }
@@ -379,6 +384,7 @@ function Keyboard() {
 
   useEffect(() => {
     let alive = true;
+    if (!visible) return;
     const poll = () => {
       void invoke<[boolean, boolean, boolean]>("keyboard_lock_state")
         .then((state) => {
@@ -392,7 +398,7 @@ function Keyboard() {
       alive = false;
       window.clearInterval(timer);
     };
-  }, []);
+  }, [visible]);
 
   const startRecord = useCallback(() => {
     setRecorded([]);
@@ -415,23 +421,10 @@ function Keyboard() {
 
   const saveRecorded = useCallback(() => {
     if (!recorded.length) return;
-    const config = configRef.current;
-    if (!config) return;
-    const macro: KeyboardMacro = {
-      id: `macro-${Date.now().toString(36)}`,
-      name: `方案 ${(config.keyboard.macros?.length ?? 0) + 1}`,
-      steps: recorded,
-    };
-    const next = {
-      ...config,
-      keyboard: {
-        ...config.keyboard,
-        macros: [...(config.keyboard.macros ?? []), macro],
-      },
-    };
-    configRef.current = next;
-    setMacros(next.keyboard.macros);
-    void invoke("save_config", { config: next }).catch(() => undefined);
+    setSaveError("");
+    void invoke<KeyboardMacro[]>("keyboard_append_macro", { steps: recorded })
+      .then(setMacros)
+      .catch((reason) => setSaveError(String(reason)));
   }, [recorded]);
 
   // Esc 收起键盘：和屏幕键盘一致，不用去够右上角。
@@ -454,6 +447,7 @@ function Keyboard() {
     <div className={`kb-shell${dark ? " kb-dark" : ""}`}>
       <div className="kb-bar">
         <div className="kb-tools">
+          {saveError && <span role="alert">{saveError}</span>}
           <button
             type="button"
             className={`kb-rec${recording ? " kb-rec-on" : ""}`}
@@ -549,8 +543,9 @@ function Keyboard() {
               className="kb-key kb-key-num"
               style={{ gridArea: area.length === 1 ? `n${area}` : area }}
               onPointerDown={(event) => {
+                if (event.button !== 0) return;
                 event.preventDefault();
-                send(def);
+                press(def);
               }}
             >
               {def.label}

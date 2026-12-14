@@ -92,8 +92,8 @@ export function macroLabel(steps: MacroStep[]): string {
 /** 从物理键盘事件里取一步：keyCode 在常用键上和虚拟键码基本一致。 */
 export function stepFromEvent(event: KeyboardEvent): MacroStep | null {
   const vk = event.keyCode;
-  const modifierCodes = new Set<number>(Object.values(MOD_VK));
-  if (!vk || modifierCodes.has(vk)) return null;
+  // 浏览器可能返回通用或左右侧修饰键码。
+  if (!vk || [16, 17, 18, 91, 92].includes(vk) || (vk >= 0xa0 && vk <= 0xa5)) return null;
   const modifiers: number[] = [];
   if (event.ctrlKey) modifiers.push(MOD_VK.ctrl);
   if (event.shiftKey) modifiers.push(MOD_VK.shift);

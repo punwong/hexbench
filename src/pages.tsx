@@ -68,7 +68,6 @@ import {
   openPath,
   openUrl,
   pickApp,
-  keyboardIconSet,
   keyboardToggle,
   pickFolder,
   profileApply,
@@ -747,7 +746,7 @@ function SyncCard({ config }: { config: Config }) {
   return (
     <Card title="配置同步（WebDAV）">
       <p className="sub" style={{ marginTop: 0 }}>
-        密码只在本机加密保存，不会上传。
+        请使用可信的 HTTPS 地址。服务器会收到认证凭据。同步文件包含用户名、地址、路径和布局，密码字段会清空。
       </p>
       <Row label="地址" hint="指向一个已存在的目录，例如 https://dav.example.com/hexbench/">
         <input
@@ -1222,10 +1221,6 @@ export function KeyboardPage({
   const [recordingId, setRecordingId] = useState<string | null>(null);
   const recordingRef = useRef<string | null>(null);
   recordingRef.current = recordingId;
-  const setIcon = (visible: boolean) => {
-    update({ keyboard: { floatingIcon: visible } });
-    void keyboardIconSet(visible).catch(() => undefined);
-  };
   const patchMacros = (items: typeof macros) => update({ keyboard: { macros: items } });
 
   useEffect(() => {
@@ -1283,7 +1278,7 @@ export function KeyboardPage({
           label="显示悬浮图标"
           hint="桌面上放一个小图标，点一下就能呼出键盘，可以拖到任意位置——远程软件把键盘抢走时用它最方便"
         >
-          <Toggle checked={keyboard.floatingIcon} onChange={setIcon} />
+          <Toggle checked={keyboard.floatingIcon} onChange={(floatingIcon) => update({ keyboard: { floatingIcon } })} />
         </Row>
         <Row label="键盘大小" hint="占工作区宽度的比例；高度按内容自动算，比例不变">
           <Slider

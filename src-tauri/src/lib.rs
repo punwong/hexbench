@@ -87,7 +87,7 @@ struct PointDto {
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Snapshot {
-    config: Config,
+    config: Option<Config>,
     monitors: Vec<MonitorDto>,
     regions: Vec<RegionDto>,
     cursor: Option<PointDto>,
@@ -141,6 +141,8 @@ impl Shared {
         }
     }
 }
+
+mod config_store;
 
 struct AppState {
     shared: Arc<Mutex<Shared>>,
@@ -212,6 +214,7 @@ fn diagnostics(app: AppHandle, state: State<'_, AppState>) -> String {
         out.push_str("--- config (password removed) ---\n");
         let mut config = shared.config.clone();
         config.sync.password.clear();
+        config.legacy_phrases = None;
         if let Ok(text) = serde_json::to_string_pretty(&config) {
             out.push_str(&text);
             out.push('\n');
@@ -235,10 +238,17 @@ fn diagnostics(app: AppHandle, state: State<'_, AppState>) -> String {
 }
 
 #[tauri::command]
-fn snapshot(state: State<'_, AppState>) -> Snapshot {
+fn snapshot(state: State<'_, AppState>, runtime_only: Option<bool>) -> Snapshot {
     let shared = state.shared.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     Snapshot {
-        config: shared.config.clone(),
+        config: (!runtime_only.unwrap_or(false)).then(|| {
+            let mut view = shared.config.clone();
+            view.legacy_phrases = None;
+            if !view.sync.password.is_empty() {
+                view.sync.password = "saved".into();
+            }
+            view
+        }),
         monitors: shared.monitors.clone(),
         regions: shared.regions.clone(),
         cursor: shared.cursor.map(|(x, y)| PointDto { x, y }),
@@ -315,76 +325,20 @@ fn push_gestures_to_windows(_app: &AppHandle, settings: &hexbench_core::config::
     }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn save_config(
-    config: Config,
+    patch: serde_json::Value,
     state: State<'_, AppState>,
     app: AppHandle,
 ) -> Result<(), String> {
-    // 设置窗口发回来的是它手里那份整份配置，可能已经旧了：面板尺寸、网页
-    // 窗口几何、上次停留的位置、同步时间戳只有后端在写（面板收起时记、
-    // 拖动时记），拿旧快照覆盖就会把这些刚记下的值冲回旧值——表现就是
-    // 「设置里改了一处，面板又回到上次的位置/尺寸」。这些字段以内存为准。
-    let mut config = config;
-    {
-        let shared = state.shared.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        let live = &shared.config.launcher;
-        let launcher = &mut config.launcher;
-        launcher.panel_w = live.panel_w;
-        launcher.panel_h = live.panel_h;
-        launcher.panel_pct_w = live.panel_pct_w;
-        launcher.panel_pct_h = live.panel_pct_h;
-        launcher.site_x = live.site_x;
-        launcher.site_y = live.site_y;
-        launcher.site_w = live.site_w;
-        launcher.site_h = live.site_h;
-        launcher.site_pct_w = live.site_pct_w;
-        launcher.site_pct_h = live.site_pct_h;
-        launcher.last_location = live.last_location.clone();
-        // 视图 / 排序 / 缩放也是面板直接写的：设置窗口拿着打开时的旧快照保存，
-        // 会把刚滚出来的缩放冲回去。
-        launcher.view = live.view.clone();
-        launcher.sort_key = live.sort_key.clone();
-        launcher.sort_dir = live.sort_dir;
-        launcher.pinned_view = live.pinned_view.clone();
-        launcher.pinned_sort_key = live.pinned_sort_key.clone();
-        launcher.pinned_sort_dir = live.pinned_sort_dir;
-        launcher.view_zoom = live.view_zoom;
-        launcher.pinned_view_zoom = live.pinned_view_zoom;
-        // 钉住的便签由后端自己维护（钉 / 取消 / 拖动），设置页拿的是旧快照，
-        // 不能把它覆盖成「什么都没钉」。
-        config.notes.pinned = shared.config.notes.pinned.clone();
-        config.sync.last_push = shared.config.sync.last_push;
-        config.sync.last_pull = shared.config.sync.last_pull;
-        // 桌面格子的位置 / 尺寸 / 缩放 / 卷起都是窗口自己写的，设置页的旧快照
-        // 不能把它们带回去；格子的增删也只走专属命令。
-        hexbench_core::config::merge_desktop_from_settings(
-            &mut config.desktop,
-            &shared.config.desktop,
-        );
-    }
-    config::save(&state.config_path, &config).map_err(|error| error.to_string())?;
-    let (theme_changed, gestures_changed, gestures) = {
-        let mut shared = state.shared.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        let theme_changed = shared.config.ui.theme != config.ui.theme;
-        let gestures_changed = shared.config.launcher.gestures != config.launcher.gestures;
-        let gestures = config.launcher.gestures.clone();
-        shared.config = config;
-        (theme_changed, gestures_changed, gestures)
-    };
-    // 常驻窗口（面板、网页、每个格子）不会重新加载页面，主题改了要
-    // 当场推过去；否则设置窗口变了色，桌面格子还是原来那一套。
-    if theme_changed {
-        push_theme_to_windows(&app);
-    }
-    // 手势设置同样：格子一直开着，改开关 / 方向 / 距离要立刻生效。
-    if gestures_changed {
-        push_gestures_to_windows(&app, &gestures);
-    }
-    register_hotkeys(&app);
-    // 面板打开着的时候也能看到路径/分类变化。
-    let _ = app.emit("launcher-changed", ());
-
+    let (before, after) = state.update_settings(|live| {
+        let next = config::apply_patch(live, &patch)?;
+        if next.notes.folder != live.notes.folder && !live.notes.pinned.is_empty() {
+            return Err("更换便签目录前请先关闭桌面便签".into());
+        }
+        Ok(next)
+    })?;
+    config_store::notify(&app, &before, &after);
     Ok(())
 }
 
@@ -405,7 +359,7 @@ fn register_hotkeys(app: &AppHandle) {
         (
             shared.config.hotkeys.pause.clone(),
             shared.config.hotkeys.launcher.clone(),
-            shared.config.keyboard.hotkey.clone(),
+            if shared.config.keyboard.enabled { shared.config.keyboard.hotkey.clone() } else { String::new() },
         )
     };
 
@@ -455,8 +409,7 @@ fn show_all_fences(app: &AppHandle) {
     if !changed {
         return;
     }
-    let config = state.shared.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).config.clone();
-    if let Err(error) = config::save(&state.config_path, &config) {
+    if let Err(error) = state.persist_current() {
         log::warn!("tray: 显示全部格子保存失败: {error}");
     }
     apply_fence_windows(app);
@@ -735,10 +688,13 @@ fn sync_test(
     password: String,
     state: State<'_, AppState>,
 ) -> Result<(), String> {
-    // An empty field means "use the saved password".
     let password = if password.is_empty() {
-        let sealed = state.shared.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).config.sync.password.clone();
-        hexbench_core::sync::open_secret(&sealed).unwrap_or_default()
+        let shared = state.shared.lock().unwrap_or_else(|e| e.into_inner());
+        let settings = &shared.config.sync;
+        if !settings.password.is_empty() && (settings.url != url || settings.username != username) {
+            return Err("更换服务器或用户名后请重新输入密码".into());
+        }
+        hexbench_core::sync::open_secret(&settings.password).ok_or("凭据不可用，请重新输入密码")?
     } else {
         password
     };
@@ -754,19 +710,24 @@ fn sync_save(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<(), String> {
-    let config = {
-        let mut shared = state.shared.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        let settings = &mut shared.config.sync;
-        settings.url = url;
-        settings.username = username;
+    state.update_settings(|live| {
+        let mut next = live.clone();
+        let settings = &mut next.sync;
         if !password.is_empty() {
             settings.password = hexbench_core::sync::seal_secret(&password);
+            if settings.password.is_empty() { return Err("无法安全保存密码".into()); }
+        } else if settings.url != url || settings.username != username {
+            if !settings.password.is_empty() && !url.is_empty() {
+                return Err("更换服务器或用户名后请重新输入密码".into());
+            }
+            settings.password.clear();
         }
+        settings.url = url;
+        settings.username = username;
         settings.enabled = enabled;
-        shared.config.clone()
-    };
-    config::save(&state.config_path, &config).map_err(|error| error.to_string())?;
-    // 这些字段是后端直接写的：告诉设置窗口，别让它下次保存时用旧值盖回去。
+        Ok(next)
+    })?;
+    // 通知设置窗口凭据已更新。
     let _ = app.emit("config-changed", ());
     Ok(())
 }
@@ -775,17 +736,17 @@ fn sync_save(
 fn sync_push(state: State<'_, AppState>) -> Result<String, String> {
     let client = sync_client(state.inner())?;
     let mut config = state.shared.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).config.clone();
-    // Credentials are machine-bound; never upload them.
+    // 不把本机密文或旧版快捷语归档写进同步文件。
     config.sync.password.clear();
+    config.legacy_phrases = None;
     let body = serde_json::to_string_pretty(&config).map_err(|error| error.to_string())?;
     client.put(SYNC_FILE, &body)?;
 
-    let config = {
+    {
         let mut shared = state.shared.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         shared.config.sync.last_push = now_secs();
-        shared.config.clone()
-    };
-    let _ = config::save(&state.config_path, &config);
+    }
+    state.persist_current().map_err(|e| e.to_string())?;
     Ok("已上传".to_string())
 }
 
@@ -798,26 +759,23 @@ fn sync_pull(app: AppHandle, state: State<'_, AppState>) -> Result<String, Strin
     let mut remote: Config =
         serde_json::from_str(&text).map_err(|error| format!("远程文件不是有效配置：{error}"))?;
 
-    let to_save = {
-        let mut shared = state.shared.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        remote.sync.url = shared.config.sync.url.clone();
-        remote.sync.username = shared.config.sync.username.clone();
-        remote.sync.password = shared.config.sync.password.clone();
-        remote.sync.enabled = shared.config.sync.enabled;
-        remote.sync.last_push = shared.config.sync.last_push;
+    let (before, after) = state.update_settings(move |live| {
+        remote.sync = live.sync.clone();
         remote.sync.last_pull = now_secs();
-        // 桌面格子：格子列表取并集，几何 / 视图留在本机；总开关也以本机为准。
-        hexbench_core::config::merge_desktop_from_sync(&mut remote.desktop, &shared.config.desktop);
-        remote.desktop.enabled = shared.config.desktop.enabled;
-        remote.desktop.keep_on_show_desktop = shared.config.desktop.keep_on_show_desktop;
-        // 显示器方案跟这台机器的屏幕走，不跟着同步走。
-        remote.profiles = shared.config.profiles.clone();
-        shared.config = remote.clone();
-        remote
-    };
-    // 写盘放到锁外面：保存要落磁盘，占着全局状态会让引擎和所有命令排队。
-    config::save(&state.config_path, &to_save).map_err(|error| error.to_string())?;
-    let _ = app.emit("config-changed", ());
+        config::merge_desktop_from_sync(&mut remote.desktop, &live.desktop);
+        remote.desktop.enabled = live.desktop.enabled;
+        remote.desktop.keep_on_show_desktop = live.desktop.keep_on_show_desktop;
+        remote.profiles = live.profiles.clone();
+        remote.keyboard.icon_x = live.keyboard.icon_x;
+        remote.keyboard.icon_y = live.keyboard.icon_y;
+        if !live.notes.pinned.is_empty() && live.notes.folder != remote.notes.folder {
+            return Err("同步将改变便签目录，请先关闭桌面便签".into());
+        }
+        remote.notes.pinned = live.notes.pinned.clone();
+        remote.legacy_phrases = live.legacy_phrases.clone();
+        Ok(remote)
+    })?;
+    config_store::notify(&app, &before, &after);
     Ok("已拉取并应用".to_string())
 }
 
@@ -1279,7 +1237,8 @@ fn reveal_keyboard_from(
     window: &tauri::WebviewWindow,
     anchor: Option<(i32, i32, i32, i32)>,
 ) {
-    let (cursor_x, cursor_y) = hexbench_core::sys::cursor_position();
+    let (cursor_x, cursor_y) = anchor.map(|(x, y, w, h)| (x + w / 2, y + h / 2))
+        .unwrap_or_else(hexbench_core::sys::cursor_position);
     let scale = scale_at_cursor(app);
     let area = hexbench_core::sys::work_area_at(cursor_x, cursor_y);
     // 尺寸按光标所在屏的工作区算：宽度占六成半，高度取宽度的 0.37 左右，
@@ -1290,12 +1249,12 @@ fn reveal_keyboard_from(
             let work_h = bottom - top;
             // 宽度按设置里的百分比，高度由宽度推出来——宽高比固定，只有一个滑条。
             let percent = keyboard_settings(app).size_percent.clamp(30, 100) as i32;
-            let width = (work_w * percent / 100).clamp(620, work_w - 40);
+            let width = (work_w * percent / 100).max(620).min((work_w - 40).max(1));
             // 键宽 k 由宽度反推（主键区宽度扣掉两侧间隙正好是 15 个键），
             // 高度按 6 行 + 顶部按钮行和留白算，最后一行不会被裁掉。
             let key = ((width - 130) as f64 / 19.0).max(24.0);
             let height = (6.0 * key + 84.0).round() as i32;
-            let height = height.clamp(280, work_h * 60 / 100);
+            let height = height.max(280).min((work_h * 60 / 100).max(1));
             (width, height)
         }
         None => (
@@ -1348,6 +1307,7 @@ fn keyboard_visible(window: &tauri::WebviewWindow) -> bool {
 }
 
 fn hide_keyboard_window(window: &tauri::WebviewWindow) {
+    let _ = window.emit("keyboard-hidden", ());
     let _ = window.hide();
     if keyboard_visible(window) {
         if let Ok(hwnd) = window.hwnd() {
@@ -1368,7 +1328,6 @@ fn toggle_keyboard(app: &AppHandle) {
             hide_keyboard_window(&window);
             return;
         }
-        show_keyboard_icon(app);
         reveal_keyboard(app, &window);
         return;
     }
@@ -1376,7 +1335,7 @@ fn toggle_keyboard(app: &AppHandle) {
     let handle = app.clone();
     thread::spawn(move || {
         if let Some(window) = build_keyboard_window(&handle) {
-            reveal_keyboard(&handle, &window);
+            if keyboard_settings(&handle).enabled { reveal_keyboard(&handle, &window); }
         }
     });
 }
@@ -1434,59 +1393,48 @@ fn build_keyboard_icon(app: &AppHandle) -> Option<tauri::WebviewWindow> {
 }
 
 /// 图标的位置：配置里记过就用它（夹回工作区），否则放在光标所在屏的右下角。
-fn keyboard_icon_position(app: &AppHandle) -> (i32, i32, f64) {
+fn position_keyboard_icon(app: &AppHandle, window: &tauri::WebviewWindow) {
     let settings = keyboard_settings(app);
-    let (cursor_x, cursor_y) = hexbench_core::sys::cursor_position();
-    let scale = scale_at_cursor(app);
-    let Some((left, top, right, bottom)) = hexbench_core::sys::work_area_at(cursor_x, cursor_y)
-    else {
-        return (settings.icon_x.max(0), settings.icon_y.max(0), scale);
-    };
+    if !settings.enabled || !settings.floating_icon { return; }
+    let saved = (settings.icon_x, settings.icon_y);
+    let restore = !matches!(saved, (-1, -1) | (0, 0))
+        && hexbench_core::sys::point_on_monitor(saved.0, saved.1);
+    let (x, y) = if restore { saved } else { hexbench_core::sys::cursor_position() };
+    let scale = app.monitor_from_point(x as f64, y as f64).ok().flatten()
+        .map(|m| m.scale_factor()).unwrap_or(1.0);
     let width = (KEYBOARD_ICON_SIZE.0 * scale).round() as i32;
     let height = (KEYBOARD_ICON_SIZE.1 * scale).round() as i32;
-    // (0,0) 也当成没摆过：有人把它拖到左上角时存下的就是 0,0，
-    // 之后胶囊就一直缩在屏幕角落、被任务栏压住，看起来像「没出现」。
-    if settings.icon_x <= 0 && settings.icon_y <= 0 {
-        return (right - width - 12, bottom - height - 12, scale);
+    if let Some((left, top, right, bottom)) = hexbench_core::sys::work_area_at(x, y) {
+        let x = if restore { x } else { right - width - 12 };
+        let y = if restore { y } else { bottom - height - 12 };
+        let _ = window.set_position(PhysicalPosition::new(
+            x.clamp(left, (right - width).max(left)), y.clamp(top, (bottom - height).max(top)),
+        ));
+        let _ = window.set_size(PhysicalSize::new(width as u32, height as u32));
     }
-    (
-        settings.icon_x.min(right - width).max(left),
-        settings.icon_y.min(bottom - height).max(top),
-        scale,
-    )
+    if let Ok(hwnd) = window.hwnd() {
+        let raw = hwnd.0 as isize;
+        hexbench_core::sys::set_window_round_region(
+            raw, (KEYBOARD_ICON_CHIP.0 * scale).round() as i32,
+            (KEYBOARD_ICON_CHIP.1 * scale).round() as i32,
+        );
+        hexbench_core::sys::set_no_activate(raw, true);
+        hexbench_core::sys::show_window_no_activate(raw);
+    }
 }
 
 fn show_keyboard_icon(app: &AppHandle) {
     if let Some(window) = app.get_webview_window(KEYBOARD_ICON_LABEL) {
-        let (x, y, _) = keyboard_icon_position(app);
-        let _ = window.set_position(tauri::PhysicalPosition::new(x, y));
-        if let Ok(hwnd) = window.hwnd() {
-            let raw = hwnd.0 as isize;
-            // 每次显示都按当前缩放重新裁一次：窗口重建、换了显示器都可能对不上。
-            let scale = window.scale_factor().unwrap_or(1.0);
-            hexbench_core::sys::set_window_round_region(
-                raw,
-                (KEYBOARD_ICON_CHIP.0 * scale).round() as i32,
-                (KEYBOARD_ICON_CHIP.1 * scale).round() as i32,
-            );
-            hexbench_core::sys::set_no_activate(raw, true);
-            hexbench_core::sys::show_window_no_activate(raw);
-        } else {
-            let _ = window.show();
-        }
+        position_keyboard_icon(app, &window);
         return;
     }
+    static BUILDING: AtomicBool = AtomicBool::new(false);
+    if BUILDING.swap(true, Ordering::AcqRel) { return; }
     let handle = app.clone();
     thread::spawn(move || {
-        if let Some(window) = build_keyboard_icon(&handle) {
-            let (x, y, _) = keyboard_icon_position(&handle);
-            let _ = window.set_position(tauri::PhysicalPosition::new(x, y));
-            if let Ok(hwnd) = window.hwnd() {
-                let raw = hwnd.0 as isize;
-                hexbench_core::sys::set_no_activate(raw, true);
-                hexbench_core::sys::show_window_no_activate(raw);
-            }
-        }
+        let window = build_keyboard_icon(&handle);
+        BUILDING.store(false, Ordering::Release);
+        if let Some(window) = window { position_keyboard_icon(&handle, &window); }
     });
 }
 
@@ -1503,10 +1451,17 @@ fn hide_keyboard_icon(app: &AppHandle) {
 
 /// 启动时按配置决定要不要摆出悬浮图标。
 fn restore_keyboard_icon(app: &AppHandle) {
-    // 胶囊是虚拟键盘的常驻入口：工具开着就一直显示。
+    // 关闭主开关时收起所有窗口，保留用户的胶囊偏好。
     let settings = keyboard_settings(app);
-    if settings.enabled {
+    if !settings.enabled {
+        if let Some(window) = app.get_webview_window(KEYBOARD_LABEL) {
+            hide_keyboard_window(&window);
+        }
+    }
+    if settings.enabled && settings.floating_icon {
         show_keyboard_icon(app);
+    } else {
+        hide_keyboard_icon(app);
     }
 }
 
@@ -1562,6 +1517,8 @@ fn keyboard_send_macro(steps: Vec<hexbench_core::config::KeyboardStep>) -> Resul
 /// 悬浮图标被点了：键盘从胶囊正上方展开，图标自己先收掉。
 #[tauri::command]
 fn keyboard_icon_click(app: AppHandle) {
+    let settings = keyboard_settings(&app);
+    if !settings.enabled || !settings.floating_icon { return; }
     // 先量一下胶囊的位置：展开时键盘要「从胶囊往上长」，中心对中心。
     let anchor = app
         .get_webview_window(KEYBOARD_ICON_LABEL)
@@ -1587,7 +1544,7 @@ fn keyboard_icon_click(app: AppHandle) {
     let handle = app.clone();
     thread::spawn(move || {
         if let Some(window) = build_keyboard_window(&handle) {
-            reveal_keyboard_from(&handle, &window, anchor);
+            if keyboard_settings(&handle).enabled { reveal_keyboard_from(&handle, &window, anchor); }
         }
     });
 }
@@ -1617,16 +1574,15 @@ fn keyboard_icon_drag(app: AppHandle) -> Result<bool, String> {
     if moved {
         if let Ok(position) = window.outer_position() {
             let state = app.state::<AppState>();
-            let config = {
+            {
                 let mut shared = state
                     .shared
                     .lock()
                     .unwrap_or_else(|poisoned| poisoned.into_inner());
                 shared.config.keyboard.icon_x = position.x;
                 shared.config.keyboard.icon_y = position.y;
-                shared.config.clone()
-            };
-            if let Err(error) = config::save(&state.config_path, &config) {
+            }
+            if let Err(error) = state.persist_current() {
                 log::warn!("keyboard icon: save failed: {error}");
             }
         }
@@ -1634,43 +1590,23 @@ fn keyboard_icon_drag(app: AppHandle) -> Result<bool, String> {
     Ok(moved)
 }
 
-/// 悬浮图标拖动中：只挪窗口，不写盘。
-#[tauri::command]
-fn keyboard_icon_move(x: i32, y: i32, app: AppHandle) {
-    if let Some(window) = app.get_webview_window(KEYBOARD_ICON_LABEL) {
-        let _ = window.set_position(tauri::PhysicalPosition::new(x, y));
-    }
-}
-
-/// 悬浮图标松手：记住位置。
-#[tauri::command]
-fn keyboard_icon_save(x: i32, y: i32, app: AppHandle) {
-    if let Some(window) = app.get_webview_window(KEYBOARD_ICON_LABEL) {
-        let _ = window.set_position(tauri::PhysicalPosition::new(x, y));
-    }
-    let state = app.state::<AppState>();
-    let config = {
-        let mut shared = state
-            .shared
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        shared.config.keyboard.icon_x = x;
-        shared.config.keyboard.icon_y = y;
-        shared.config.clone()
-    };
-    if let Err(error) = config::save(&state.config_path, &config) {
-        log::warn!("keyboard icon: save failed: {error}");
-    }
-}
-
-/// 设置里切换「悬浮图标」。
-#[tauri::command]
-fn keyboard_icon_set(visible: bool, app: AppHandle) {
-    if visible {
-        show_keyboard_icon(&app);
-    } else {
-        hide_keyboard_icon(&app);
-    }
+#[tauri::command(async)]
+fn keyboard_append_macro(
+    steps: Vec<config::KeyboardStep>, state: State<'_, AppState>, app: AppHandle,
+) -> Result<Vec<config::KeyboardMacro>, String> {
+    if steps.is_empty() { return Err("请先录制组合键".into()); }
+    let (_, after) = state.update_settings(|live| {
+        let mut next = live.clone();
+        let macros = &mut next.keyboard.macros;
+        macros.push(config::KeyboardMacro {
+            id: format!("macro-{}-{}", now_millis(), macros.len()),
+            name: format!("方案 {}", macros.len() + 1),
+            steps,
+        });
+        Ok(next)
+    })?;
+    let _ = app.emit("config-changed", ());
+    Ok(after.keyboard.macros)
 }
 
 /// 光标所在显示器的缩放比例（物理像素 ÷ 逻辑像素）。
@@ -2750,7 +2686,7 @@ fn reflow_site_page(app: &AppHandle, width: f64, height: f64) {
 
 /// 把网页窗口的几何写进配置（立即落盘，调用方负责防抖）。
 fn store_web_geometry(app: &AppHandle, x: i32, y: i32, w: u32, h: u32) {
-    let config = {
+    {
         let state = app.state::<AppState>();
         let mut shared = state.shared.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         let launcher = &mut shared.config.launcher;
@@ -2760,10 +2696,10 @@ fn store_web_geometry(app: &AppHandle, x: i32, y: i32, w: u32, h: u32) {
         launcher.site_h = h;
         launcher.site_pct_w = launcher.site_width_percent.clamp(10, 90);
         launcher.site_pct_h = launcher.site_height_percent.clamp(20, 100);
-        shared.config.clone()
-    };
+
+    }
     let state = app.state::<AppState>();
-    if let Err(error) = hexbench_core::config::save(&state.config_path, &config) {
+    if let Err(error) = state.persist_current() {
         log::warn!("web: save geometry failed: {error}");
     } else {
         log::info!("web: geometry saved {w}x{h} at {x},{y}");
@@ -2814,7 +2750,7 @@ fn remember_web_geometry(window: &tauri::WebviewWindow) {
     LAST_SAVE.store(now, Ordering::Relaxed);
 
     let handle = window.app_handle().clone();
-    let config = {
+    {
         let state = handle.state::<AppState>();
         let mut shared = state.shared.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         let launcher = &mut shared.config.launcher;
@@ -2824,10 +2760,10 @@ fn remember_web_geometry(window: &tauri::WebviewWindow) {
         launcher.site_h = h;
         launcher.site_pct_w = launcher.site_width_percent.clamp(10, 90);
         launcher.site_pct_h = launcher.site_height_percent.clamp(20, 100);
-        shared.config.clone()
-    };
+
+    }
     let state = handle.state::<AppState>();
-    if let Err(error) = hexbench_core::config::save(&state.config_path, &config) {
+    if let Err(error) = state.persist_current() {
         log::warn!("web: save geometry failed: {error}");
     } else {
         log::info!("web: geometry saved {w}x{h} at {x},{y}");
@@ -2848,7 +2784,7 @@ fn store_panel_size(window: &tauri::WebviewWindow) {
         return;
     }
     let app = window.app_handle();
-    let config = {
+    {
         let state = app.state::<AppState>();
         let mut shared = state.shared.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         let launcher = &mut shared.config.launcher;
@@ -2856,10 +2792,10 @@ fn store_panel_size(window: &tauri::WebviewWindow) {
         launcher.panel_h = height;
         launcher.panel_pct_w = launcher.width_percent.clamp(10, 100);
         launcher.panel_pct_h = launcher.height_percent.clamp(10, 100);
-        shared.config.clone()
-    };
+
+    }
     let state = app.state::<AppState>();
-    if let Err(error) = hexbench_core::config::save(&state.config_path, &config) {
+    if let Err(error) = state.persist_current() {
         log::warn!("launcher: save size failed: {error}");
     } else {
         log::info!("launcher: size saved {width}x{height}");
@@ -3596,9 +3532,8 @@ fn launcher_save_location(
         path,
         pinned,
     };
-    let config = shared.config.clone();
     drop(shared);
-    hexbench_core::config::save(&state.config_path, &config).map_err(|error| error.to_string())
+    state.persist_current().map_err(|error| error.to_string())
 }
 
 /// 从面板跳到设置页：把主窗口叫出来，再告诉前端要打开哪一页。
@@ -3668,9 +3603,8 @@ fn launcher_save_view(
     *slot_key = sort_key;
     *slot_dir = sort_dir;
     *slot_zoom = zoom;
-    let config = shared.config.clone();
     drop(shared);
-    hexbench_core::config::save(&state.config_path, &config).map_err(|error| error.to_string())
+    state.persist_current().map_err(|error| error.to_string())
 }
 /// 把文件移进某个文件夹（面板内部拖拽用）。
 #[tauri::command(async)]
@@ -4058,18 +3992,17 @@ fn note_pins(app: &AppHandle) -> Vec<NotePin> {
 /// 把钉住的列表写回配置。内存先改，磁盘失败也只影响下次启动的恢复。
 fn write_note_pins(app: &AppHandle, pins: Vec<NotePin>) -> Result<(), String> {
     let state = app.state::<AppState>();
-    let config = {
+    {
         let mut shared = state.shared.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         shared.config.notes.pinned = pins;
-        shared.config.clone()
-    };
-    config::save(&state.config_path, &config).map_err(|error| error.to_string())
+    }
+    state.persist_current().map_err(|error| error.to_string())
 }
 
 /// 笔记改名（文件换名）时，把钉住它的便签指向新文件名。
 fn rename_pin_id(app: &AppHandle, old_id: &str, new_id: &str) -> Result<(), String> {
     let state = app.state::<AppState>();
-    let config = {
+    {
         let mut shared = state.shared.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         let mut changed = false;
         for pin in &mut shared.config.notes.pinned {
@@ -4081,9 +4014,9 @@ fn rename_pin_id(app: &AppHandle, old_id: &str, new_id: &str) -> Result<(), Stri
         if !changed {
             return Ok(());
         }
-        shared.config.clone()
-    };
-    config::save(&state.config_path, &config).map_err(|error| error.to_string())
+
+    }
+    state.persist_current().map_err(|error| error.to_string())
 }
 
 /// 取消某个标签的钉住：只改配置，窗口由调用方关。
@@ -4098,9 +4031,8 @@ fn unpin_label(app: &AppHandle, label: &str) -> Option<String> {
             .iter()
             .position(|pin| pin.label == label)?;
         let pin = shared.config.notes.pinned.remove(index);
-        let config = shared.config.clone();
         drop(shared);
-        if let Err(error) = config::save(&state.config_path, &config) {
+        if let Err(error) = state.persist_current() {
             log::warn!("note: save pins after unpin failed: {error}");
         }
         pin
@@ -5436,16 +5368,16 @@ fn launcher_pick_folder(target: String, app: AppHandle) {
         };
         let folder = path.to_string_lossy().to_string();
         let state = handle.state::<AppState>();
-        let config = {
+        {
             let mut shared = state.shared.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
             if is_root {
                 shared.config.launcher.root = folder.clone();
             } else if !shared.config.launcher.folders.contains(&folder) {
                 shared.config.launcher.folders.push(folder.clone());
             }
-            shared.config.clone()
-        };
-        if let Err(error) = config::save(&state.config_path, &config) {
+
+        }
+        if let Err(error) = state.persist_current() {
             log::warn!("launcher: save folder failed: {error}");
             return;
         }
@@ -5460,19 +5392,18 @@ fn launcher_pick_folder(target: String, app: AppHandle) {
 
 #[tauri::command]
 fn launcher_clear_folder(app: AppHandle, state: State<'_, AppState>) {
-    let config = {
+    {
         let mut shared = state.shared.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         shared.config.launcher.folders.clear();
-        shared.config.clone()
-    };
-    let _ = config::save(&state.config_path, &config);
+    }
+    let _ = state.persist_current();
     let _ = app.emit("launcher-changed", ());
 }
 
 /// 保存「常用文件夹」的完整列表（增删和拖动排序都走这里）。
 #[tauri::command]
 fn launcher_save_folders(folders: Vec<String>, app: AppHandle, state: State<'_, AppState>) {
-    let config = {
+    {
         let mut shared = state.shared.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         let cleaned: Vec<String> = folders
             .into_iter()
@@ -5483,9 +5414,8 @@ fn launcher_save_folders(folders: Vec<String>, app: AppHandle, state: State<'_, 
             return;
         }
         shared.config.launcher.folders = cleaned;
-        shared.config.clone()
-    };
-    if let Err(error) = config::save(&state.config_path, &config) {
+    }
+    if let Err(error) = state.persist_current() {
         log::warn!("launcher: save folders failed: {error}");
         return;
     }
@@ -5495,15 +5425,14 @@ fn launcher_save_folders(folders: Vec<String>, app: AppHandle, state: State<'_, 
 /// 保存分类的显示顺序（设置页拖动排序）。
 #[tauri::command]
 fn launcher_save_category_order(order: Vec<String>, app: AppHandle, state: State<'_, AppState>) {
-    let config = {
+    {
         let mut shared = state.shared.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         if shared.config.launcher.category_order == order {
             return;
         }
         shared.config.launcher.category_order = order;
-        shared.config.clone()
-    };
-    if let Err(error) = config::save(&state.config_path, &config) {
+    }
+    if let Err(error) = state.persist_current() {
         log::warn!("launcher: save category order failed: {error}");
         return;
     }
@@ -5807,8 +5736,7 @@ fn wake_fence_manager() {
 /// 改完 `desktop` 之后统一落盘：写配置、通知设置页、叫醒管理器。
 fn save_fence_config(app: &AppHandle) -> Result<(), String> {
     let state = app.state::<AppState>();
-    let config = state.shared.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).config.clone();
-    config::save(&state.config_path, &config).map_err(|error| error.to_string())?;
+    state.persist_current().map_err(|error| error.to_string())?;
     let _ = app.emit("config-changed", ());
     wake_fence_manager();
     Ok(())
@@ -6111,15 +6039,18 @@ fn native_shutdown() {
     }
 }
 
-/// 原生菜单 / 标题双击只改配置；`save_desktop` 会唤醒管理器线程重新落位，
+/// 原生菜单 / 标题双击只改配置；`save_fence_config` 会唤醒管理器线程重新落位，
 /// 和设置页改同一份数据。
 fn native_edit_fence(app: &AppHandle, id: &str, edit: impl FnOnce(&mut FenceSettings)) {
-    let mut desktop = desktop_snapshot(app);
-    let Some(fence) = desktop.fences.iter_mut().find(|fence| fence.id == id) else {
-        return;
-    };
-    edit(fence);
-    if let Err(error) = save_desktop(app, desktop) {
+    let state = app.state::<AppState>();
+    {
+        let mut shared = state.shared.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(fence) = shared.config.desktop.fences.iter_mut().find(|f| f.id == id) else {
+            return;
+        };
+        edit(fence);
+    }
+    if let Err(error) = save_fence_config(app) {
         log::warn!("fence {id}: 保存原生操作失败: {error}");
     }
 }
@@ -6149,7 +6080,9 @@ fn native_change_folder(app: &AppHandle, id: &str) {
             }) else {
                 return;
             };
-            let mut desktop = desktop_snapshot(&handle);
+            let state = handle.state::<AppState>();
+            let mut shared = state.shared.lock().unwrap_or_else(|e| e.into_inner());
+            let desktop = &mut shared.config.desktop;
             let Some(fence) = desktop
                 .fences
                 .iter_mut()
@@ -6162,11 +6095,12 @@ fn native_change_folder(app: &AppHandle, id: &str) {
             }
             fence.path = folder;
             fence.kind = FenceKind::Folder;
+            drop(shared);
             // 换目录后旧目录的浏览历史没有意义了。
             if let Ok(mut nav) = NATIVE_NAV.lock() {
                 nav.retain(|state| state.id != fence_id);
             }
-            if let Err(error) = save_desktop(&handle, desktop) {
+            if let Err(error) = save_fence_config(&handle) {
                 log::warn!("native fence {fence_id}: 更换文件夹失败: {error}");
                 native_toast(&handle, &fence_id, error);
                 return;
@@ -6653,7 +6587,7 @@ fn apply_display_profile(app: &AppHandle, id: &str) -> bool {
     let Some(profile) = profile else {
         return false;
     };
-    let config = {
+    {
         let mut shared = state
             .shared
             .lock()
@@ -6681,9 +6615,8 @@ fn apply_display_profile(app: &AppHandle, id: &str) -> bool {
             }
         }
         shared.config.profiles.active = profile.id.clone();
-        shared.config.clone()
-    };
-    if let Err(error) = config::save(&state.config_path, &config) {
+    }
+    if let Err(error) = state.persist_current() {
         log::warn!("profile: save failed: {error}");
     }
     apply_fence_windows(app);
@@ -6725,16 +6658,15 @@ fn sync_display_profile(app: &AppHandle, monitors: &[hexbench_core::model::Monit
     }
     // 没见过的组合：把现在的布局记下来，作为这套屏幕的方案并设为当前。
     let profile = capture_display_profile(app, &signature, &summary, None);
-    let config = {
+    {
         let mut shared = state
             .shared
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         shared.config.profiles.items.push(profile.clone());
         shared.config.profiles.active = profile.id.clone();
-        shared.config.clone()
-    };
-    if let Err(error) = config::save(&state.config_path, &config) {
+    }
+    if let Err(error) = state.persist_current() {
         log::warn!("profile: save failed: {error}");
     }
     let _ = app.emit("config-changed", ());
@@ -6757,16 +6689,15 @@ fn profile_capture(
     let summary = hexbench_core::config::display_summary(&monitors);
     let profile = capture_display_profile(&app, &signature, &summary, name);
     let state = app.state::<AppState>();
-    let config = {
+    {
         let mut shared = state
             .shared
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         shared.config.profiles.items.push(profile.clone());
         shared.config.profiles.active = profile.id.clone();
-        shared.config.clone()
-    };
-    config::save(&state.config_path, &config).map_err(|error| error.to_string())?;
+    }
+    state.persist_current().map_err(|error| error.to_string())?;
     let _ = app.emit("config-changed", ());
     Ok(profile)
 }
@@ -6783,7 +6714,7 @@ fn profile_apply(id: String, app: AppHandle) -> Result<(), String> {
 #[tauri::command(async)]
 fn profile_delete(id: String, app: AppHandle) -> Result<(), String> {
     let state = app.state::<AppState>();
-    let config = {
+    {
         let mut shared = state
             .shared
             .lock()
@@ -6796,9 +6727,9 @@ fn profile_delete(id: String, app: AppHandle) -> Result<(), String> {
         if shared.config.profiles.active == id {
             shared.config.profiles.active.clear();
         }
-        shared.config.clone()
-    };
-    config::save(&state.config_path, &config).map_err(|error| error.to_string())?;
+
+    }
+    state.persist_current().map_err(|error| error.to_string())?;
     let _ = app.emit("config-changed", ());
     Ok(())
 }
@@ -6810,7 +6741,7 @@ fn profile_rename(id: String, name: String, app: AppHandle) -> Result<(), String
         return Err("名字不能为空".to_string());
     }
     let state = app.state::<AppState>();
-    let config = {
+    {
         let mut shared = state
             .shared
             .lock()
@@ -6825,9 +6756,9 @@ fn profile_rename(id: String, name: String, app: AppHandle) -> Result<(), String
             return Err("这个方案已经不存在了".to_string());
         };
         profile.name = name;
-        shared.config.clone()
-    };
-    config::save(&state.config_path, &config).map_err(|error| error.to_string())?;
+
+    }
+    state.persist_current().map_err(|error| error.to_string())?;
     let _ = app.emit("config-changed", ());
     Ok(())
 }
@@ -7331,7 +7262,7 @@ fn fence_persist_rect(app: &AppHandle, id: &str, rect: Rect) {
     let center_y = rect.top + rect.height() / 2;
     let monitor = hexbench_core::sys::monitor_at(center_x, center_y);
     let state = app.state::<AppState>();
-    let config = {
+    {
         let mut shared = state.shared.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         let Some(fence) = shared
             .config
@@ -7360,9 +7291,9 @@ fn fence_persist_rect(app: &AppHandle, id: &str, rect: Rect) {
                 }
             }
         }
-        shared.config.clone()
-    };
-    if let Err(error) = config::save(&state.config_path, &config) {
+
+    }
+    if let Err(error) = state.persist_current() {
         log::warn!("fence {id}: geometry save failed: {error}");
     }
 }
@@ -7427,15 +7358,19 @@ fn fence_place(
         pixel_h: height,
         ..Default::default()
     };
-    desktop.enabled = true;
-    desktop.fences.push(fence.clone());
     Ok(fence)
 }
 
-fn save_desktop(app: &AppHandle, desktop: DesktopSettings) -> Result<(), String> {
+fn add_fence(app: &AppHandle, fence: &FenceSettings) -> Result<(), String> {
+    let state = app.state::<AppState>();
     {
-        let state = app.state::<AppState>();
-        state.shared.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).config.desktop = desktop;
+        let mut shared = state.shared.lock().unwrap_or_else(|e| e.into_inner());
+        let desktop = &mut shared.config.desktop;
+        if desktop.fences.len() >= FENCE_MAX || desktop.fences.iter().any(|f| f.id == fence.id) {
+            return Err("格子列表已变化，请重试".into());
+        }
+        desktop.enabled = true;
+        desktop.fences.push(fence.clone());
     }
     save_fence_config(app)
 }
@@ -7458,7 +7393,7 @@ fn fence_create(path: String, app: AppHandle) -> Result<FenceSettings, String> {
         .to_string();
     let id = fence_next_id(&desktop);
     let fence = fence_place(&mut desktop, id, title, path.clone(), FenceKind::Folder)?;
-    save_desktop(&app, desktop)?;
+    add_fence(&app, &fence)?;
     log::info!("fence {}: created for {path}", fence.id);
     Ok(fence)
 }
@@ -7490,7 +7425,7 @@ fn fence_create_box(title: String, app: AppHandle) -> Result<FenceSettings, Stri
         store.to_string_lossy().to_string(),
         FenceKind::Bucket,
     )?;
-    save_desktop(&app, desktop)?;
+    add_fence(&app, &fence)?;
     log::info!("fence {}: created bucket at {}", fence.id, store.display());
     Ok(fence)
 }
@@ -7561,7 +7496,7 @@ fn fence_box_info(id: String, app: AppHandle) -> Option<BoxInfoDto> {
 /// 绑文件夹的格子本来就不动文件，`mode` 无所谓。
 #[tauri::command(async)]
 fn fence_delete(id: String, mode: Option<String>, app: AppHandle) -> Result<(), String> {
-    let mut desktop = desktop_snapshot(&app);
+    let desktop = desktop_snapshot(&app);
     let Some(fence) = desktop.fences.iter().find(|fence| fence.id == id).cloned() else {
         return Ok(());
     };
@@ -7589,8 +7524,12 @@ fn fence_delete(id: String, mode: Option<String>, app: AppHandle) -> Result<(), 
         // 空了就顺手删掉；还有东西（keep）就留着。
         let _ = std::fs::remove_dir(&store);
     }
-    desktop.fences.retain(|fence| fence.id != id);
-    save_desktop(&app, desktop)?;
+    {
+        let state = app.state::<AppState>();
+        let mut shared = state.shared.lock().unwrap_or_else(|e| e.into_inner());
+        shared.config.desktop.fences.retain(|fence| fence.id != id);
+    }
+    save_fence_config(&app)?;
     log::info!("fence {id}: deleted (mode={:?})", mode);
     Ok(())
 }
@@ -7895,12 +7834,8 @@ fn spawn_rule_engine(app: AppHandle) {
 
 #[tauri::command]
 fn fence_set_enabled(enabled: bool, app: AppHandle) -> Result<(), String> {
-    let mut desktop = desktop_snapshot(&app);
-    desktop.enabled = enabled;
-    {
-        let state = app.state::<AppState>();
-        state.shared.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).config.desktop = desktop;
-    }
+    let state = app.state::<AppState>();
+    state.shared.lock().unwrap_or_else(|e| e.into_inner()).config.desktop.enabled = enabled;
     save_fence_config(&app)
 }
 
@@ -8012,8 +7947,14 @@ fn fence_update(
     rules_auto: Option<bool>,
     app: AppHandle,
 ) -> Result<(), String> {
-    let mut desktop = desktop_snapshot(&app);
+    let path = path.map(|p| p.trim().replace('/', "\\"));
+    if path.as_ref().is_some_and(|p| !p.is_empty() && !Path::new(p).is_dir()) {
+        return Err("文件夹不存在".into());
+    }
     {
+        let state = app.state::<AppState>();
+        let mut shared = state.shared.lock().unwrap_or_else(|e| e.into_inner());
+        let desktop = &mut shared.config.desktop;
         let Some(fence) = desktop
             .fences
             .iter_mut()
@@ -8028,10 +7969,6 @@ fn fence_update(
             // 收纳盒的「文件夹」是应用自己建的幕后目录，不能换成别的。
             if fence.is_bucket() {
                 return Err("收纳盒不能更换文件夹".to_string());
-            }
-            let path = path.trim().replace('/', "\\");
-            if !path.is_empty() && !PathBuf::from(&path).is_dir() {
-                return Err("文件夹不存在".to_string());
             }
             fence.path = path;
         }
@@ -8078,10 +8015,6 @@ fn fence_update(
             };
         }
         fence.clamp_zoom();
-    }
-    {
-        let state = app.state::<AppState>();
-        state.shared.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).config.desktop = desktop;
     }
     save_fence_config(&app)?;
     Ok(())
@@ -9108,7 +9041,10 @@ pub fn run() {
         default_hook(info);
     }));
     let config_path = config::default_path().unwrap_or_else(|| PathBuf::from("config.json"));
-    let (loaded, source) = config::load(&config_path);
+    let (mut loaded, source) = config::load(&config_path);
+    if let Err(error) = config::archive_phrases(&config_path, &mut loaded) {
+        log::warn!("旧快捷语归档未完成，保留原配置字段：{error}");
+    }
     LOAD_SOURCE.set(source).ok();
     if !config_path.exists() {
         let _ = config::save(&config_path, &loaded);
@@ -9280,9 +9216,7 @@ pub fn run() {
     keyboard_lock_state,
     keyboard_icon_click,
     keyboard_icon_drag,
-    keyboard_icon_move,
-    keyboard_icon_save,
-    keyboard_icon_set,
+    keyboard_append_macro,
             launcher_open,
             launcher_begin_drag,
             launcher_context_menu,

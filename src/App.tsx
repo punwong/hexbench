@@ -272,6 +272,9 @@ export default function App() {
   const configRef = useRef<Config | null>(null);
   const saveTimer = useRef<number | undefined>(undefined);
   const saveInFlight = useRef(false);
+  const edits = useRef<Record<string, unknown>>({});
+  const revision = useRef(0);
+  const writes = useRef(Promise.resolve());
   // 保存期间后端发来的 config-changed 不能直接丢掉：存完要把后端那份重读回来，
   // 否则下一次保存还会拿旧快照把同步设置之类的字段盖回去。
   const configDirty = useRef(false);
@@ -282,7 +285,7 @@ export default function App() {
 
     const poll = async () => {
       try {
-        const next = await getSnapshot();
+        const next = await getSnapshot(configRef.current);
         if (!alive) return;
         setSnap(next);
         if (!configRef.current) {
@@ -318,9 +321,10 @@ export default function App() {
         configDirty.current = true;
         return;
       }
+      const requested = ++revision.current;
       void getSnapshot()
         .then((next) => {
-          if (!alive) return;
+          if (!alive || requested !== revision.current) return;
           setSnap(next);
           configRef.current = next.config;
           setConfig(next.config);
@@ -343,6 +347,14 @@ export default function App() {
     // 闭包拿到的列表可能已经过时，整份写回去会把中间做过的改动冲掉。
     const patch = typeof input === "function" ? input(current) : input;
     if (!patch) return;
+    // 防抖窗口内合并各分组的修改，绝不把其他窗口的旧快照写回。
+    revision.current++;
+    for (const [group, value] of Object.entries(patch)) {
+      if (value === undefined) continue;
+      edits.current[group] = typeof value === "object" && value !== null
+        ? { ...(edits.current[group] as object | undefined), ...value }
+        : value;
+    }
     const next: Config = {
       ...current,
       ...patch,
@@ -366,31 +378,32 @@ export default function App() {
     saveTimer.current = window.setTimeout(() => {
       saveTimer.current = undefined;
       saveInFlight.current = true;
-      const settle = () => {
-        saveInFlight.current = false;
-        // 保存期间又确认了一次更新：等下一笔保存结束时再重读，
-        // 免得把用户正在输的内容换掉。
-        if (!configDirty.current || saveTimer.current !== undefined) return;
-        configDirty.current = false;
-        void getSnapshot()
-          .then((fresh) => {
-            configRef.current = fresh.config;
-            setConfig(fresh.config);
-            setSnap(fresh);
-          })
-          .catch(() => {});
-      };
-      void saveConfig(next)
-        .then(() => {
-          setError(null);
-          setSaveState("saved");
-          saveStateTimer.current = window.setTimeout(() => setSaveState("idle"), 1600);
-        })
-        .catch((reason) => {
+      const change = edits.current;
+      edits.current = {};
+      const submitted = revision.current;
+      writes.current = writes.current.then(async () => {
+        try {
+          await saveConfig(next, change);
+          if (revision.current === submitted) {
+            setError(null);
+            setSaveState("saved");
+            saveStateTimer.current = window.setTimeout(() => setSaveState("idle"), 1600);
+          }
+        } catch (reason) {
           setError(String(reason));
           setSaveState("idle");
-        })
-        .then(settle);
+          configDirty.current = true;
+        } finally {
+          if (revision.current === submitted || saveTimer.current !== undefined) saveInFlight.current = false;
+        }
+        if (revision.current !== submitted || !configDirty.current) return;
+        configDirty.current = false;
+        const fresh = await getSnapshot().catch(() => null);
+        if (!fresh || revision.current !== submitted) return;
+        configRef.current = fresh.config;
+        setConfig(fresh.config);
+        setSnap(fresh);
+      });
     }, 300);
   }, []);
 

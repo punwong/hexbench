@@ -66,7 +66,7 @@ const demoConfig: Config = {
   keyboard: {
     enabled: true,
     hotkey: "Alt+3",
-    floatingIcon: false,
+    floatingIcon: true,
     iconX: -1,
     iconY: -1,
     numpad: true,
@@ -134,17 +134,18 @@ function mockSnapshot(): Snapshot {
   };
 }
 
-export async function getSnapshot(): Promise<Snapshot> {
+export async function getSnapshot(current?: Config | null): Promise<Snapshot> {
   if (!isTauri) return mockSnapshot();
-  return invoke<Snapshot>("snapshot");
+  const snap = await invoke<Snapshot>("snapshot", { runtimeOnly: !!current });
+  return current ? { ...snap, config: current } : snap;
 }
 
-export async function saveConfig(config: Config): Promise<void> {
+export async function saveConfig(config: Config, patch: object): Promise<void> {
   if (!isTauri) {
     mockConfig = config;
     return;
   }
-  await invoke("save_config", { config });
+  await invoke("save_config", { patch });
 }
 
 export async function setPaused(paused: boolean): Promise<void> {
@@ -197,11 +198,6 @@ export async function keyboardToggle(): Promise<void> {
 /** 发送一条组合键方案（按顺序发）。 */
 export async function keyboardSendMacro(steps: KeyboardStep[]): Promise<void> {
   return invoke("keyboard_send_macro", { steps });
-}
-
-/** 设置里切换悬浮图标：显示 / 隐藏那个小窗。 */
-export async function keyboardIconSet(visible: boolean): Promise<void> {
-  return invoke("keyboard_icon_set", { visible });
 }
 
 export async function profileCapture(name?: string): Promise<DisplayProfile> {
