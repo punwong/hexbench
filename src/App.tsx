@@ -1,3 +1,4 @@
+import { useBeforeQuit } from "./useBeforeQuit";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import type { ReactNode } from "react";
@@ -281,6 +282,15 @@ export default function App() {
   const edits = useRef<Record<string, unknown>>({});
   const revision = useRef(0);
   const writes = useRef(Promise.resolve());
+  const saveNow = useRef<(() => void) | null>(null);
+  const saveFailed = useRef(false);
+  useBeforeQuit(async () => {
+    window.clearTimeout(saveTimer.current);
+    saveNow.current?.();
+    const queued = writes.current;
+    await queued;
+    return !saveNow.current && queued === writes.current && !saveFailed.current;
+  });
   // 保存期间后端发来的 config-changed 不能直接丢掉：存完要把后端那份重读回来，
   // 否则下一次保存还会拿旧快照把同步设置之类的字段盖回去。
   const configDirty = useRef(false);
@@ -381,7 +391,8 @@ export default function App() {
     setSaveState("saving");
     window.clearTimeout(saveStateTimer.current);
     window.clearTimeout(saveTimer.current);
-    saveTimer.current = window.setTimeout(() => {
+    saveNow.current = () => {
+      saveNow.current = null;
       saveTimer.current = undefined;
       saveInFlight.current = true;
       const change = edits.current;
@@ -390,12 +401,14 @@ export default function App() {
       writes.current = writes.current.then(async () => {
         try {
           await saveConfig(next, change);
+          saveFailed.current = false;
           if (revision.current === submitted) {
             setError(null);
             setSaveState("saved");
             saveStateTimer.current = window.setTimeout(() => setSaveState("idle"), 1600);
           }
         } catch (reason) {
+          saveFailed.current = true;
           setError(String(reason));
           setSaveState("idle");
           configDirty.current = true;
@@ -410,7 +423,8 @@ export default function App() {
         setConfig(fresh.config);
         setSnap(fresh);
       });
-    }, 300);
+    };
+    saveTimer.current = window.setTimeout(saveNow.current, 300);
   }, []);
 
   useEffect(() => {

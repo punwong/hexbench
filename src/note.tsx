@@ -1,3 +1,4 @@
+import { useBeforeQuit } from "./useBeforeQuit";
 import { appendImages } from "./notes/attachments";
 import "./shell";
 
@@ -342,16 +343,21 @@ function NoteApp() {
     });
   };
 
-  const unpin = useCallback(async () => {
+  const flushNote = useCallback(async () => {
     if (pendingImages.current) {
       setProblemText("图片仍在导入，请稍后再关闭");
-      return;
+      return false;
     }
     await save();
-    if (pendingImages.current) return;
-    if (bodyRef.current !== synced.current.body || titleRef.current !== synced.current.title) return;
-    await invoke("note_unpin").catch((problem) => setProblemText(String(problem)));
+    return !pendingImages.current && bodyRef.current === synced.current.body &&
+      titleRef.current === synced.current.title;
   }, [save]);
+
+  useBeforeQuit(flushNote);
+  const unpin = useCallback(async () => {
+    if (!(await flushNote())) return;
+    await invoke("note_unpin").catch((problem) => setProblemText(String(problem)));
+  }, [flushNote]);
 
   useEffect(() => {
     const stop = listen("note-close-requested", () => { void unpin(); });

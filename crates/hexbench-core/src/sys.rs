@@ -2129,7 +2129,6 @@ pub fn start_file_drag(paths: &[std::path::PathBuf]) -> Result<u32, String> {
 }
 
 mod shell;
-use shell::SW_SHOWNORMAL;
 pub use shell::{
     create_folder, create_text_file, delete_to_recycle_bin, foreground_is_current_process, rename_path,
     show_folder_background_menu, show_shell_context_menu, show_shell_context_menu_for,
@@ -2143,7 +2142,6 @@ pub use desktop::{
     send_to_bottom, set_window_rect, set_window_visible, shell_icon_host, toggle_desktop_icons, top_class_at,
     window_class_name, window_pid, window_rect,
 };
-use desktop::{class_name, wide};
 
 #[cfg(test)]
 mod tests {

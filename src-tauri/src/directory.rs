@@ -1,6 +1,5 @@
 use super::file_actions::{UndoOp, push_undo};
 use super::launcher_window::{LAUNCHER_DROP_TARGET, panel_visible};
-use super::notes::notes_pinned;
 use super::settings_window::{MAIN_SHOW_GEN, lock_main_lifecycle, open_main_now, show_main_window};
 use super::*;
 

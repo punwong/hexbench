@@ -1,4 +1,4 @@
-use super::directory::{clamp_zoom, open_settings};
+use super::directory::open_settings;
 use super::launcher_window::now_millis;
 use super::native_fences::{NATIVE_FENCES, native_host, native_sync, ui_uses_dark_theme};
 use super::profiles::sync_display_profile;

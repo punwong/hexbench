@@ -43,6 +43,7 @@ mod launcher_window;
 mod native_fences;
 mod notes;
 mod profiles;
+mod quit;
 mod rules;
 mod settings_window;
 mod snap_guides;
@@ -54,7 +55,9 @@ mod webdav;
 use desktop::{
     apply_desktop_menu, apply_fence_windows, desktop_snapshot, menu_args_handled, spawn_fence_manager,
 };
-use devtools::{MAIN_THREAD_ID, spawn_selftest, spawn_ui_eval};
+#[cfg(debug_assertions)]
+use devtools::spawn_selftest;
+use devtools::{MAIN_THREAD_ID, spawn_ui_eval};
 use file_actions::{hide_after_shell_op, shell_op_active};
 use keyboard::{restore_keyboard_icon, toggle_keyboard};
 use launcher_window::{
@@ -63,6 +66,7 @@ use launcher_window::{
 };
 use native_fences::{NATIVE_FENCES, native_shutdown};
 use notes::{NOTE_LABEL_PREFIX, percent_decode, restore_note_pins};
+use quit::request_quit;
 use rules::spawn_rule_engine;
 use settings_window::{MAIN_SHOW_GEN, lock_main_lifecycle, open_main_now, window_state_flags};
 use snap_guides::prebuild_guides;
@@ -786,24 +790,6 @@ fn pick_app(app: AppHandle) {
     });
 }
 
-/// Quit for real: clear the screen, then exit hard so a slow WebView2
-/// teardown cannot look like a frozen app.
-fn request_quit(app: &AppHandle) {
-    QUITTING.store(true, Ordering::SeqCst);
-    hide_all_windows(app);
-    thread::spawn(|| {
-        // Safety net in case the hard exit below never runs.
-        thread::spawn(|| {
-            thread::sleep(Duration::from_secs(3));
-            std::process::exit(0);
-        });
-        thread::sleep(Duration::from_millis(80));
-        log::info!("quit: exiting");
-        log::logger().flush();
-        std::process::exit(0);
-    });
-}
-
 /// Hide every window we own, cheapest way to clear the screen before exiting.
 fn hide_all_windows(app: &AppHandle) {
     for label in ["main", "launcher", "overlay"] {
@@ -1464,6 +1450,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             snapshot,
+            quit::quit_saved,
             diagnostics,
             save_config,
             ui_theme_preference,

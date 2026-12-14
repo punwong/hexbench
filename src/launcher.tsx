@@ -1,3 +1,4 @@
+import { useBeforeQuit } from "./useBeforeQuit";
 import { appendImages } from "./notes/attachments";
 import "./shell";
 import { isInside, parentOf, folderOf } from "./launcher/paths";
@@ -1418,23 +1419,27 @@ function Launcher() {
   }, []);
 
   // 最后一次写入成功后才释放草稿。排队期间继续编辑，或磁盘冲突时保留编辑器。
-  const closeDraft = useCallback(async () => {
+  const flushDraft = useCallback(async () => {
     const generation = draftGeneration.current;
     if (pendingImages.current) {
       showToastRef.current("图片仍在导入，请稍后再关闭");
-      return;
+      return false;
     }
     await persistDraft();
     const current = draftRef.current;
-    if (!current || generation !== draftGeneration.current || pendingImages.current) return;
+    if (generation !== draftGeneration.current || pendingImages.current) return false;
+    if (!current) return true;
     const title = current.title.trim() || "未命名便签";
     const empty = !noteSaveIdRef.current && !current.title.trim() && !noteBodyRef.current;
-    if (!empty && (title !== noteSavedRef.current.title || noteBodyRef.current !== noteSavedRef.current.body)) {
-      return;
-    }
+    return empty || (title === noteSavedRef.current.title && noteBodyRef.current === noteSavedRef.current.body);
+  }, [persistDraft]);
+
+  useBeforeQuit(flushDraft);
+  const closeDraft = useCallback(async () => {
+    if (!(await flushDraft())) return;
     draftGeneration.current += 1;
     setDraft(null);
-  }, [persistDraft]);
+  }, [flushDraft]);
 
   // 自动保存：停手 500ms 写一次；空的新笔记不落盘。
   useEffect(() => {

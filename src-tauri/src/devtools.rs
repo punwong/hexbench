@@ -1,5 +1,15 @@
-use super::launcher_window::now_millis;
+use super::snap_guides::GUIDES_LABEL;
 use super::*;
+#[cfg(debug_assertions)]
+use super::{
+    directory::launcher_move_into,
+    file_actions::{
+        launcher_clipboard_copy, launcher_icons, launcher_items, launcher_new_folder, launcher_paste,
+        launcher_rename, launcher_undo,
+    },
+    launcher_window::now_millis,
+    web_panel::{SITE_WEBVIEW, WEB_PANEL_OPEN, sync_web_side},
+};
 
 /// 文件区自检（仅 debug）：把面板真正调用的那组命令跑一遍，结果按行写进
 /// `hexbench-selftest-out.txt`。用 `%TEMP%` 下的沙箱，不碰配置里的目录。
@@ -188,7 +198,6 @@ fn selftest_launcher_files(app: &AppHandle) -> String {
     out
 }
 
-#[cfg_attr(mobile, tauri::mobile_entry_point)]
 /// 调试自测通道（仅 debug 构建）：文件触发、结果写文件，不依赖屏幕坐标。
 #[cfg(debug_assertions)]
 pub(super) fn spawn_selftest(app: AppHandle) {
