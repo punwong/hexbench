@@ -458,7 +458,7 @@ export function DesktopPage({
     if (fence.kind === "bucket") {
       try {
         const info = await fenceBoxInfo(fence.id);
-        if (info && info.items > 0) {
+        if (info && (info.items || info.folders || info.skipped)) {
           setDeleting({ fence, info });
           return;
         }
@@ -686,8 +686,12 @@ export function DesktopPage({
           <div className="modal">
             <h2>删除「{deleting.fence.title || "收纳盒"}」？</h2>
             <p>
-              收纳盒里还有 {deleting.info.items} 个文件（{formatBytes(deleting.info.bytes)}）。
-              文件怎么处理？
+              包含子目录共 {deleting.info.items} 个文件、{deleting.info.folders} 个文件夹，
+              文件大小 {formatBytes(deleting.info.bytes)}。
+              {deleting.info.skipped > 0 && (
+                <strong>有 {deleting.info.skipped} 处链接或无法读取的项目未计入，实际内容可能更多。</strong>
+              )}
+              请选择如何处理整个收纳盒的内容。
             </p>
             <div className="modal-actions" style={{ flexWrap: "wrap", justifyContent: "flex-end" }}>
               <button type="button" className="btn" onClick={() => setDeleting(null)}>

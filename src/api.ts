@@ -463,7 +463,7 @@ export async function fenceCreateBox(title = ""): Promise<FenceInfo | null> {
 }
 
 /** 收纳盒里有多少东西（删除前让用户决定文件怎么处理）。 */
-export type FenceBoxInfo = { store: string; items: number; bytes: number };
+export type FenceBoxInfo = { store: string; items: number; folders: number; bytes: number; skipped: number };
 
 export async function fenceBoxInfo(id: string): Promise<FenceBoxInfo | null> {
   if (!isTauri) return null;

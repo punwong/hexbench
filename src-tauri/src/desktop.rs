@@ -494,23 +494,50 @@ pub(super) fn fence_known_folders() -> KnownFoldersDto {
 #[serde(rename_all = "camelCase")]
 pub(super) struct BoxInfoDto {
     pub(super) store: String,
-    pub(super) items: usize,
-    pub(super) bytes: u64,
+    items: usize,
+    folders: usize,
+    bytes: u64,
+    skipped: usize,
 }
 
-/// `path` 是收纳盒的幕后目录；不是收纳盒就返回空（设置页据此不弹三选一）。
-fn box_contents(store: &Path) -> (Vec<PathBuf>, u64) {
-    let mut paths = Vec::new();
-    let mut bytes = 0u64;
-    if let Ok(entries) = std::fs::read_dir(store) {
-        for entry in entries.flatten() {
-            paths.push(entry.path());
-            if let Ok(meta) = entry.metadata() {
-                bytes += meta.len();
+/// 只统计，不把子项交给删除/移出操作。遇到链接、联接点等重解析点时不跨越目录边界。
+fn box_info(store: String) -> BoxInfoDto {
+    use std::os::windows::fs::MetadataExt;
+    const REPARSE_POINT: u32 = 0x400;
+    let mut pending = vec![PathBuf::from(&store)];
+    let mut info = BoxInfoDto {
+        store,
+        items: 0,
+        folders: 0,
+        bytes: 0,
+        skipped: 0,
+    };
+    if std::fs::symlink_metadata(&pending[0]).is_ok_and(|meta| meta.file_attributes() & REPARSE_POINT != 0) {
+        info.skipped = 1;
+        return info;
+    }
+    while let Some(dir) = pending.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            info.skipped += 1;
+            continue;
+        };
+        for entry in entries {
+            let Ok((entry, meta)) = entry.and_then(|entry| entry.metadata().map(|meta| (entry, meta))) else {
+                info.skipped += 1;
+                continue;
+            };
+            if meta.file_attributes() & REPARSE_POINT != 0 {
+                info.skipped += 1;
+            } else if meta.is_dir() {
+                info.folders += 1;
+                pending.push(entry.path());
+            } else {
+                info.items += 1;
+                info.bytes = info.bytes.saturating_add(meta.len());
             }
         }
     }
-    (paths, bytes)
+    info
 }
 
 #[tauri::command(async)]
@@ -519,15 +546,7 @@ pub(super) fn fence_box_info(id: String, app: AppHandle) -> Option<BoxInfoDto> {
         .fences
         .into_iter()
         .find(|fence| fence.id == id)?;
-    if !fence.is_bucket() {
-        return None;
-    }
-    let (paths, bytes) = box_contents(&PathBuf::from(&fence.path));
-    Some(BoxInfoDto {
-        store: fence.path,
-        items: paths.len(),
-        bytes,
-    })
+    fence.is_bucket().then(|| box_info(fence.path))
 }
 
 /// 删除格子。收纳盒里的文件怎么处理由设置页传 `mode`：
@@ -541,7 +560,27 @@ pub(super) fn fence_delete(id: String, mode: Option<String>, app: AppHandle) -> 
     };
     if fence.is_bucket() {
         let store = PathBuf::from(&fence.path);
-        let (entries, _) = box_contents(&store);
+        use std::os::windows::fs::MetadataExt;
+        if matches!(mode.as_deref(), Some("purge" | "release"))
+            && std::fs::symlink_metadata(&store)
+                .map_err(|e| e.to_string())?
+                .file_attributes()
+                & 0x400
+                != 0
+        {
+            return Err("收纳目录指向其他位置，请选择保留文件并手动检查".into());
+        }
+        // 只处理顶层项目，每个子目录交给 Shell 整体移动一次。
+        let entries = match mode.as_deref() {
+            Some("purge" | "release") => std::fs::read_dir(&store)
+                .and_then(|entries| {
+                    entries
+                        .map(|e| e.map(|entry| entry.path()))
+                        .collect::<std::io::Result<Vec<_>>>()
+                })
+                .map_err(|e| format!("读取收纳盒失败，已保留收纳盒：{e}"))?,
+            _ => Vec::new(),
+        };
         if !entries.is_empty() {
             match mode.as_deref() {
                 Some("release") => {
@@ -560,7 +599,13 @@ pub(super) fn fence_delete(id: String, mode: Option<String>, app: AppHandle) -> 
             }
         }
         // 空了就顺手删掉；还有东西（keep）就留着。
-        let _ = std::fs::remove_dir(&store);
+        if let Err(error) = std::fs::remove_dir(&store) {
+            if matches!(mode.as_deref(), Some("purge" | "release"))
+                && error.kind() != std::io::ErrorKind::NotFound
+            {
+                return Err(format!("收纳目录未清空，已保留收纳盒：{error}"));
+            }
+        }
     }
     {
         let state = app.state::<AppState>();
@@ -927,4 +972,24 @@ pub(super) fn fence_run_resize(
         fence_persist_geometry(&handle, &resized_id, hwnd);
     });
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn box_counts_nested_files_and_empty_folders() {
+        let root = std::env::temp_dir().join(format!("hexbench-box-{}-{}", std::process::id(), now_millis()));
+        std::fs::create_dir(&root).unwrap();
+        std::fs::create_dir_all(root.join("文档/空目录")).unwrap();
+        std::fs::create_dir(root.join("图片")).unwrap();
+        std::fs::write(root.join("文档/a.txt"), b"abc").unwrap();
+        std::fs::write(root.join("图片/b.png"), b"test").unwrap();
+        std::fs::write(root.join("图片/c.png"), b"ok").unwrap();
+        let info = box_info(root.to_string_lossy().into_owned());
+        assert_eq!((info.items, info.folders, info.bytes, info.skipped), (3, 3, 9, 0));
+        std::fs::remove_dir_all(&root).unwrap();
+        assert_eq!(box_info(root.to_string_lossy().into_owned()).skipped, 1);
+    }
 }

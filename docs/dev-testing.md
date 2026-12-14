@@ -285,7 +285,7 @@ await window.__TAURI_INTERNALS__.invoke("fence_update", {
 });
 await window.__TAURI_INTERNALS__.invoke("fence_rule_preview", { id: box.id }); // 只读
 await window.__TAURI_INTERNALS__.invoke("fence_rule_run", { id: box.id });     // { matched, moved }
-await window.__TAURI_INTERNALS__.invoke("fence_box_info", { id: box.id });     // { store, items, bytes }
+await window.__TAURI_INTERNALS__.invoke("fence_box_info", { id: box.id });     // { store, items, folders, bytes, skipped }，含子目录
 await window.__TAURI_INTERNALS__.invoke("fence_delete", { id: box.id, mode: "purge" });
 ```
 
