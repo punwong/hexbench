@@ -2124,7 +2124,8 @@ pub fn start_file_drag(paths: &[std::path::PathBuf]) -> Result<u32, String> {
         if hr < 0 {
             return Err(format!("DoDragDrop 0x{hr:08x}"));
         }
-        Ok(effect)
+        // A cancelled drag may leave an earlier target's effect in the output.
+        Ok(if hr == DRAGDROP_S_DROP { effect } else { 0 })
     }
 }
 

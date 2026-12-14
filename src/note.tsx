@@ -7,7 +7,7 @@ import ReactDOM from "react-dom/client";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import MarkdownIt from "markdown-it";
+import { md } from "./notes/preview";
 import { ChevronDown, ChevronUp, Eye, Pencil, Redo2, Undo2, X } from "lucide-react";
 import { useTextHistory } from "./notehistory";
 import { watchTheme } from "./theme";
@@ -16,29 +16,6 @@ import { watchTheme } from "./theme";
 type NoteFile = { id: string; title: string; body: string; modified: number };
 type NoteSummary = { id: string; title: string; preview: string; images: unknown[]; modified: number };
 type NotesChanged = { id: string | null; source: string | null };
-
-const md = new MarkdownIt({ html: false, linkify: true, breaks: true });
-
-// 正文里的 `images/xxx.png` 换成本地协议：原图从收藏目录直接给 WebView。
-const fallbackImage = (tokens: any[], index: number, options: any, _env: unknown, self: any) =>
-  self.renderToken(tokens, index, options);
-const imageRule = md.renderer.rules.image ?? fallbackImage;
-md.renderer.rules.image = (tokens, index, options, env, self) => {
-  const token = tokens[index];
-  const src = String(token.attrGet("src") ?? "");
-  const match = /^\.?\/?images\/(.+)$/.exec(src);
-  if (match) {
-    token.attrSet("src", `http://hbnote.localhost/${encodeURI(match[1])}`);
-  }
-  token.attrSet("loading", "lazy");
-  return imageRule(tokens, index, options, env, self);
-};
-
-const linkRule = md.renderer.rules.link_open ?? fallbackImage;
-md.renderer.rules.link_open = (tokens, index, options, env, self) => {
-  tokens[index].attrSet("rel", "noopener noreferrer");
-  return linkRule(tokens, index, options, env, self);
-};
 
 type Mode = "preview" | "edit";
 type Status = "saved" | "saving" | "error";
@@ -361,15 +338,29 @@ function NoteApp() {
   }, [save]);
 
   useBeforeQuit(flushNote);
-  const unpin = useCallback(async () => {
-    if (!(await flushNote())) return;
-    await invoke("note_unpin").catch((problem) => setProblemText(String(problem)));
-  }, [flushNote]);
+  const closing = useRef(false);
+  const unpin = useCallback(async (target: string) => {
+    if (target !== label || closing.current) return;
+    closing.current = true;
+    try {
+      if (await flushNote()) await invoke("note_unpin", { target });
+    } catch (problem) {
+      setProblemText(String(problem));
+    } finally {
+      closing.current = false;
+    }
+  }, [flushNote, label]);
 
   useEffect(() => {
-    const stop = listen("note-close-requested", () => { void unpin(); });
-    return () => { void stop.then((dispose) => dispose()); };
-  }, [unpin]);
+    let active = true;
+    const stop = getCurrentWindow().listen<{ label: string }>("note-close-requested", ({ payload }) => {
+      if (active && payload?.label === label) void unpin(payload.label);
+    });
+    return () => {
+      active = false;
+      void stop.then((dispose) => dispose());
+    };
+  }, [label, unpin]);
 
   if (error) {
     return (
@@ -384,7 +375,7 @@ function NoteApp() {
             <button type="button" onClick={() => void load(true)}>
               重试
             </button>
-            <button type="button" onClick={unpin}>
+            <button type="button" onClick={() => void unpin(label)}>
               关闭便签
             </button>
           </div>
@@ -471,7 +462,7 @@ function NoteApp() {
           className="tool close"
           title="关闭便签（内容留在便签列表里）"
           aria-label="关闭便签"
-          onClick={unpin}
+          onClick={() => void unpin(label)}
         >
           <X size={14} strokeWidth={2} />
         </button>

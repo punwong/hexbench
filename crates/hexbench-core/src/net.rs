@@ -6,6 +6,35 @@ use std::time::Duration;
 const USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) \
 AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36";
 
+/// Wait for the actual JS module, not Vite's HTML fallback or an open TCP port.
+/// The caller supplies the remaining startup budget for a slow cold transform.
+pub fn dev_module_ready(url: &str, remaining: Duration) -> bool {
+    let agent = ureq::AgentBuilder::new()
+        .redirects(0)
+        .timeout_connect(Duration::from_millis(500).min(remaining))
+        .timeout(remaining)
+        .build();
+    let Ok(response) = agent.get(url).call() else {
+        return false;
+    };
+    if response.status() != 200
+        || !matches!(
+            response.content_type(),
+            "text/javascript" | "application/javascript"
+        )
+    {
+        return false;
+    }
+    let mut module = String::new();
+    response
+        .into_reader()
+        .take(2 * 1024 * 1024)
+        .read_to_string(&mut module)
+        .is_ok()
+        && !module.trim().is_empty()
+        && !module.trim_start().starts_with('<')
+}
+
 /// 没写协议就补 https://
 pub fn normalize_url(url: &str) -> String {
     let trimmed = url.trim();

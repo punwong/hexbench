@@ -300,11 +300,19 @@ fn run_file_drag(app: &AppHandle, label: &str, targets: &[PathBuf]) -> Result<u3
     // 落在文件夹上 = 移进去，落在空白 = 放进当前目录。
     // DoDragDrop 返回 0 表示这次拖拽被取消了（Esc、或者落点不接受），
     // 这时即使光标还在面板上也不能再移文件。
-    let dragged = result.as_ref().copied().unwrap_or(0) != 0;
-    if dragged && !hexbench_core::sys::left_button_down() {
+    let effect = result.as_ref().copied().unwrap_or(0);
+    if effect != 0 && !hexbench_core::sys::left_button_down() {
         if let Some((left, top, width, height)) = frame {
             let (x, y) = hexbench_core::sys::cursor_position();
-            if x >= left && y >= top && x < left + width && y < top + height {
+            // A pinned note or another application can cover the same rectangle.
+            if x >= left
+                && y >= top
+                && x < left + width
+                && y < top + height
+                && hwnd.is_some_and(|owner| {
+                    hexbench_core::sys::top_window_at(x, y).is_some_and(|hit| hit as isize == owner)
+                })
+            {
                 let (x, y) = match hwnd {
                     Some(hwnd) => hexbench_core::sys::screen_to_client(hwnd, x, y),
                     None => (x, y),
@@ -316,7 +324,7 @@ fn run_file_drag(app: &AppHandle, label: &str, targets: &[PathBuf]) -> Result<u3
                 let _ = app.emit_to(
                     label,
                     drop_event.as_str(),
-                    serde_json::json!({ "x": x, "y": y, "paths": list }),
+                    serde_json::json!({ "x": x, "y": y, "paths": list, "copy": effect == 1 }),
                 );
             } else if let Some(folder) = drop_folder(targets) {
                 // 落在别的窗口上：如果那是「打开 / 保存」对话框，就把它带到文件所在的

@@ -260,6 +260,7 @@ pub(super) fn notes_delete_selected(
 // ---------- 便签：钉在桌面上的笔记窗口 ----------
 
 pub(super) const NOTE_LABEL_PREFIX: &str = "note-";
+static NEXT_NOTE_NUMBER: AtomicU64 = AtomicU64::new(1);
 const NOTE_DEFAULT_W: u32 = 340;
 const NOTE_DEFAULT_H: u32 = 380;
 const NOTE_MIN_W: f64 = 220.0;
@@ -304,19 +305,6 @@ fn note_pins(app: &AppHandle) -> Vec<NotePin> {
         .notes
         .pinned
         .clone()
-}
-
-/// 把钉住的列表写回配置。内存先改，磁盘失败也只影响下次启动的恢复。
-fn write_note_pins(app: &AppHandle, pins: Vec<NotePin>) -> Result<(), String> {
-    let state = app.state::<AppState>();
-    {
-        let mut shared = state
-            .shared
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        shared.config.notes.pinned = pins;
-    }
-    state.persist_current().map_err(|error| error.to_string())
 }
 
 /// 笔记改名（文件换名）时，把钉住它的便签指向新文件名。
@@ -365,16 +353,15 @@ fn unpin_label(app: &AppHandle, label: &str) -> Option<String> {
     Some(removed.id)
 }
 
-/// 找一个没被占用的窗口标签：配置里的、以及还没关干净的窗口都算占用。
-fn next_note_label(app: &AppHandle) -> String {
-    let pins = note_pins(app);
-    for index in 1..=u32::MAX {
+/// 本次运行中不复用关闭过的标签，避免旧窗口的延迟事件命中新窗口。
+fn next_note_label(pins: &[NotePin]) -> String {
+    loop {
+        let index = NEXT_NOTE_NUMBER.fetch_add(1, Ordering::Relaxed);
         let label = format!("{NOTE_LABEL_PREFIX}{index}");
-        if !pins.iter().any(|pin| pin.label == label) && app.get_webview_window(&label).is_none() {
+        if !pins.iter().any(|pin| pin.label == label) {
             return label;
         }
     }
-    format!("{NOTE_LABEL_PREFIX}{}", std::process::id())
 }
 
 /// 钉住的矩形：尺寸夹到合理范围，位置拉回可见的工作区（拔掉副屏、
@@ -595,6 +582,15 @@ fn build_note_window(app: &AppHandle, pin: &NotePin) -> Result<tauri::WebviewWin
 /// 不拖慢启动；文件已经没了的钉子直接清掉。
 pub(super) fn restore_note_pins(app: AppHandle) {
     let pins = note_pins(&app);
+    for pin in &pins {
+        if let Some(index) = pin
+            .label
+            .strip_prefix(NOTE_LABEL_PREFIX)
+            .and_then(|s| s.parse::<u64>().ok())
+        {
+            NEXT_NOTE_NUMBER.fetch_max(index.saturating_add(1), Ordering::Relaxed);
+        }
+    }
     if pins.is_empty() {
         return;
     }
@@ -607,24 +603,19 @@ pub(super) fn restore_note_pins(app: AppHandle) {
                 return;
             }
         };
-        let mut kept = Vec::new();
-        let mut changed = false;
-        for pin in pins {
+        for original in pins {
+            let Some(pin) = note_pins(&app).into_iter().find(|p| p.label == original.label) else {
+                continue;
+            };
             if hexbench_core::notes::resolve_note(&root, &pin.id).is_err() {
                 log::info!("note: {} is gone, dropping pin {}", pin.id, pin.label);
-                changed = true;
+                unpin_label(&app, &pin.label);
                 continue;
             }
-            match build_note_window(&app, &pin) {
-                Ok(_) => kept.push(pin),
-                Err(error) => {
-                    log::warn!("note: restore {} failed: {error}", pin.label);
-                    changed = true;
-                }
+            if let Err(error) = build_note_window(&app, &pin) {
+                log::warn!("note: restore {} failed: {error}", pin.label);
+                unpin_label(&app, &pin.label);
             }
-        }
-        if changed {
-            let _ = write_note_pins(&app, kept);
         }
     });
 }
@@ -658,45 +649,67 @@ pub(super) fn note_ready(window: tauri::WebviewWindow) {
 /// 钉住一条笔记。已经钉着就把它拿到前面来，不再建第二个窗口。
 #[tauri::command]
 pub(super) async fn notes_pin(id: String, app: AppHandle) -> Result<NotePin, String> {
-    let root = notes_root(&app.state::<AppState>())?;
-    // 文件得真的在：钉一个读不到的便签没有意义。
+    tauri::async_runtime::spawn_blocking(move || pin_note(&app, id))
+        .await
+        .map_err(|error| error.to_string())?
+}
+
+fn pin_note(app: &AppHandle, id: String) -> Result<NotePin, String> {
+    let state = app.state::<AppState>();
+    let root = notes_root(&state)?;
     hexbench_core::notes::read(&root, &id)?;
-    if let Some(existing) = note_pins(&app).into_iter().find(|pin| pin.id == id) {
+    if let Some(existing) = note_pins(app).into_iter().find(|pin| pin.id == id) {
         if let Some(window) = app.get_webview_window(&existing.label) {
             let _ = window.show();
         }
         return Ok(existing);
     }
-    let label = next_note_label(&app);
-    let (x, y, w, h) = pin_initial_rect(&app, NOTE_DEFAULT_W, NOTE_DEFAULT_H);
-    let pin = NotePin {
-        id,
-        label,
-        x,
-        y,
-        w,
-        h,
-        rolled: false,
-    };
-    let mut pins = note_pins(&app);
-    pins.push(pin.clone());
-    write_note_pins(&app, pins)?;
-    let handle = app.clone();
-    let build_pin = pin.clone();
-    let built = tauri::async_runtime::spawn_blocking(move || build_note_window(&handle, &build_pin))
-        .await
-        .map_err(|error| error.to_string())?;
-    if let Err(error) = built {
-        // 建不出来就把刚写进配置的钉子撤掉，别留下一个永远不出现的窗口。
-        let pins: Vec<NotePin> = note_pins(&app)
-            .into_iter()
-            .filter(|entry| entry.label != pin.label)
-            .collect();
-        let _ = write_note_pins(&app, pins);
+
+    // 查询窗口位置和创建 WebView 都可能等待主线程，不能在配置锁内做。
+    let (x, y, w, h) = pin_initial_rect(app, NOTE_DEFAULT_W, NOTE_DEFAULT_H);
+    let (_, saved) = state.update_settings(|current| {
+        if current.notes.pinned.iter().any(|pin| pin.id == id) {
+            return Err("这条便签正在钉住".to_string());
+        }
+        let mut next = current.clone();
+        next.notes.pinned.push(NotePin {
+            id,
+            label: next_note_label(&current.notes.pinned),
+            x,
+            y,
+            w,
+            h,
+            rolled: false,
+        });
+        Ok(next)
+    })?;
+    let pin = saved
+        .notes
+        .pinned
+        .into_iter()
+        .next_back()
+        .ok_or("便签未写入配置")?;
+    log::info!("note: creating {}", pin.label);
+    if let Err(error) = build_note_window(app, &pin) {
+        unpin_label(app, &pin.label);
         return Err(error);
     }
     log::info!("note: pinned {} as {}", pin.id, pin.label);
     Ok(pin)
+}
+
+/// Both Alt+F4 and the launcher must request the same single editor to flush.
+/// Carry the intended label in the payload as well as in the Tauri target.
+pub(super) fn request_note_close(app: &AppHandle, label: &str) -> Result<(), String> {
+    if !label.starts_with(NOTE_LABEL_PREFIX) {
+        return Err("无效的便签窗口".into());
+    }
+    app.emit_to(
+        label,
+        "note-close-requested",
+        serde_json::json!({ "label": label }),
+    )
+    .map_err(|e| e.to_string())
 }
 
 /// 面板上取消钉住。
@@ -704,8 +717,7 @@ pub(super) async fn notes_pin(id: String, app: AppHandle) -> Result<NotePin, Str
 pub(super) fn notes_unpin(id: String, app: AppHandle) -> Result<(), String> {
     for pin in note_pins(&app).into_iter().filter(|pin| pin.id == id) {
         if let Some(window) = app.get_webview_window(&pin.label) {
-            app.emit_to(window.label(), "note-close-requested", ())
-                .map_err(|e| e.to_string())?;
+            request_note_close(&app, window.label())?;
         } else {
             unpin_label(&app, &pin.label);
             let _ = app.emit(
@@ -722,8 +734,11 @@ pub(super) fn notes_unpin(id: String, app: AppHandle) -> Result<(), String> {
 
 /// 便签窗口上的「取消钉住」。
 #[tauri::command]
-pub(super) fn note_unpin(window: tauri::WebviewWindow, app: AppHandle) -> Result<(), String> {
+pub(super) fn note_unpin(window: tauri::WebviewWindow, app: AppHandle, target: String) -> Result<(), String> {
     let label = window.label().to_string();
+    if target != label || !label.starts_with(NOTE_LABEL_PREFIX) {
+        return Err("取消钉住的窗口不匹配".into());
+    }
     let id = unpin_label(&app, &label);
     let _ = app.emit("notes-changed", NotesChanged { id, source: None });
     window.destroy().map_err(|error| error.to_string())
@@ -740,8 +755,15 @@ pub(super) fn note_geometry(
     app: AppHandle,
 ) -> Result<(), String> {
     let label = window.label().to_string();
-    let mut pins = note_pins(&app);
-    let Some(pin) = pins.iter_mut().find(|pin| pin.label == label) else {
+    let state = app.state::<AppState>();
+    let mut shared = state.shared.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(pin) = shared
+        .config
+        .notes
+        .pinned
+        .iter_mut()
+        .find(|pin| pin.label == label)
+    else {
         return Ok(());
     };
     // 收起时窗口只有标题栏高：这时收到的尺寸是「收起后」的，不能拿来覆盖
@@ -755,15 +777,23 @@ pub(super) fn note_geometry(
     pin.y = y;
     pin.w = next_w;
     pin.h = next_h;
-    write_note_pins(&app, pins)
+    drop(shared);
+    state.persist_current().map_err(|error| error.to_string())
 }
 
 /// 便签窗收起到只剩标题栏 / 再展开。
 #[tauri::command]
 pub(super) fn note_roll(window: tauri::WebviewWindow, rolled: bool, app: AppHandle) -> Result<(), String> {
     let label = window.label().to_string();
-    let mut pins = note_pins(&app);
-    let Some(pin) = pins.iter_mut().find(|pin| pin.label == label) else {
+    let state = app.state::<AppState>();
+    let mut shared = state.shared.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(pin) = shared
+        .config
+        .notes
+        .pinned
+        .iter_mut()
+        .find(|pin| pin.label == label)
+    else {
         return Ok(());
     };
     if pin.rolled == rolled {
@@ -771,7 +801,8 @@ pub(super) fn note_roll(window: tauri::WebviewWindow, rolled: bool, app: AppHand
     }
     pin.rolled = rolled;
     let (w, h) = (pin.w, pin.h);
-    write_note_pins(&app, pins)?;
+    drop(shared);
+    state.persist_current().map_err(|error| error.to_string())?;
 
     // 收起的高度比最小高度还小，先放宽下限再改尺寸；展开时按相反顺序。
     let header = note_header_px(&window);

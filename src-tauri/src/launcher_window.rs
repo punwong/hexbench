@@ -3,16 +3,9 @@ use super::web_panel::{
 };
 use super::*;
 
-/// 呼出面板：一个窗口装「分类侧栏 + 文件区」。
-///
-/// 懒创建、之后常驻隐藏：呼出要的是「按一下就出」，重建 WebView2 要几百毫秒，
-/// 手感立刻垮掉。第一次呼出慢一点，之后只是一次 show。
-/// 拖拽一开始就把文件列表记下来：光标进入面板后 OLE 就不再发事件了，
-/// 只能自己盯着光标，松手时若还在面板里就当成落在这里（光标拖出去再拖回来也一样）。
+/// 补齐跨窗口时可能缺失的悬停提示。轮询不持有文件路径，也不能触发落盘操作。
 static DRAG_WATCHING: AtomicBool = AtomicBool::new(false);
-/// 拖拽被取消过（按 Esc）：系统会在光标**还在面板里**的时候发一次 DragLeave。
-/// 不记下来的话，接着松开左键会被盯光标的线程当成有效落点，文件在用户已经
-/// 取消的情况下真的被移走。
+/// Only stops hover feedback. File operations require an actual Drop event.
 pub(super) static DRAG_CANCELLED: AtomicBool = AtomicBool::new(false);
 
 /// 光标此刻是否落在可见的面板里（物理像素比较）。
@@ -38,7 +31,7 @@ pub(super) fn cursor_inside_launcher(app: &AppHandle) -> bool {
 /// 系统只在光标进出窗口时各发一次事件，光标拖出面板再拖回来时这条路上
 /// 不一定齐全；从面板自己的拖放目标收到「拖进来了」就开始盯，直到松手，
 /// 界面才能一直跟着光标切换、也才落得准。
-pub(super) fn watch_external_drag(app: AppHandle, paths: Vec<String>) {
+pub(super) fn watch_external_drag(app: AppHandle) {
     if DRAG_WATCHING.swap(true, Ordering::SeqCst) {
         return;
     }
@@ -50,9 +43,19 @@ pub(super) fn watch_external_drag(app: AppHandle, paths: Vec<String>) {
         .map(|handle| handle.0 as isize);
     thread::spawn(move || {
         let mut last_inside = false;
+        let deadline = Instant::now() + Duration::from_secs(300);
         loop {
             // 25ms 一次：拖拽时界面靠它判断指着哪一行，慢了看着就像「跟不上手」。
             thread::sleep(Duration::from_millis(25));
+            // Releasing the button after Esc is indistinguishable from dropping
+            // from a poller's point of view. It must never submit a file operation.
+            if !hexbench_core::sys::left_button_down()
+                || DRAG_CANCELLED.load(Ordering::SeqCst)
+                || Instant::now() >= deadline
+            {
+                let _ = app.emit_to("launcher", "launcher-drag-leave", ());
+                break;
+            }
             let (x, y) = hexbench_core::sys::cursor_position();
             let (client_x, client_y) = match hwnd {
                 Some(hwnd) => hexbench_core::sys::screen_to_client(hwnd, x, y),
@@ -89,27 +92,6 @@ pub(super) fn watch_external_drag(app: AppHandle, paths: Vec<String>) {
                     "launcher-drag-pos",
                     serde_json::json!({ "x": client_x, "y": client_y }),
                 );
-            }
-            if !hexbench_core::sys::left_button_down() {
-                // 松手：还在面板里就是落在这里了（没有文件列表（拖的不是文件）
-                // 就只收起落点提示）。取消过的拖拽（Esc）不算落点——那时系统
-                // 已经发过 DragLeave、光标却还在面板里，再照常落下去就是把
-                // 用户取消掉的文件移走。
-                let cancelled = DRAG_CANCELLED.swap(false, Ordering::SeqCst);
-                if inside && !paths.is_empty() && !cancelled && notes::note_at(&app, x, y).is_none() {
-                    let _ = app.emit(
-                        "launcher-dropped",
-                        serde_json::json!({
-                            "x": client_x,
-                            "y": client_y,
-                            "paths": paths,
-                            "copy": hexbench_core::sys::ctrl_down(),
-                        }),
-                    );
-                } else {
-                    let _ = app.emit_to("launcher", "launcher-drag-leave", ());
-                }
-                break;
             }
         }
         DRAG_WATCHING.store(false, Ordering::SeqCst);
@@ -165,16 +147,8 @@ pub(super) fn build_launcher(app: &AppHandle) -> Option<tauri::WebviewWindow> {
                             let mut effect = None;
                             match event {
                                 DropEvent::Enter { paths, x, y, .. } => {
-                                    // 拖拽期间自己盯光标，不靠系统的进出事件：光标拖出面板
-                                    // 再拖回来，这条路上事件不一定齐全（离开发了、回来没发），
-                                    // 界面就会一直停在上一次的位置。进了面板就开始盯，
-                                    // 松手时它自己收尾。
-                                    let list: Vec<String> = paths
-                                        .iter()
-                                        .map(|path| path.to_string_lossy().to_string())
-                                        .collect();
-                                    log::info!("launcher: drag entered with {} item(s)", list.len());
-                                    watch_external_drag(app.clone(), list);
+                                    log::info!("launcher: drag entered with {} item(s)", paths.len());
+                                    watch_external_drag(app.clone());
                                     let _ = app.emit_to(
                                         "launcher",
                                         "launcher-drag-pos",

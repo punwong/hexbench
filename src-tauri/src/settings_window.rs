@@ -14,35 +14,37 @@ pub(super) fn cancel_pending_show() {
 
 /// A plain cargo build requests all WebViews from Vite. Wait before opening
 /// any windows, including the launcher and restored notes. Bundled apps skip it.
-pub(super) fn wait_for_dev_server(url: Option<&tauri::Url>) {
-    use std::net::{IpAddr, SocketAddr, TcpStream};
+pub(super) fn wait_for_dev_server(url: Option<&tauri::Url>) -> Result<(), String> {
+    use std::net::IpAddr;
     if !tauri::is_dev() || std::env::args().any(|arg| arg == "--quit") {
-        return;
+        return Ok(());
     }
-    let Some(url) = url else { return };
-    let Some(ip) = url
-        .host_str()
-        .and_then(|host| host.parse::<IpAddr>().ok())
-        .filter(IpAddr::is_loopback)
-    else {
-        return;
+    let Some(url) = url.filter(|url| {
+        url.scheme() == "http"
+            && url
+                .host_str()
+                .and_then(|host| host.parse::<IpAddr>().ok())
+                .is_some_and(|ip| ip.is_loopback())
+    }) else {
+        return Ok(());
     };
-    let Some(port) = url.port_or_known_default() else {
-        return;
-    };
-    let address = SocketAddr::new(ip, port);
+    let entry = url.join("src/main.tsx").map_err(|e| e.to_string())?;
+    eprintln!("main: waiting for Vite module {entry}");
     let started = Instant::now();
-    while started.elapsed() < Duration::from_secs(12) {
-        if TcpStream::connect_timeout(&address, Duration::from_millis(180)).is_ok() {
+    let budget = Duration::from_secs(150);
+    while let Some(remaining) = budget.checked_sub(started.elapsed()) {
+        if hexbench_core::net::dev_module_ready(entry.as_str(), remaining) {
             eprintln!(
-                "main: dev server listening after {}ms",
+                "main: Vite module ready after {}ms",
                 started.elapsed().as_millis()
             );
-            return;
+            return Ok(());
         }
-        thread::sleep(Duration::from_millis(120));
+        thread::sleep(Duration::from_millis(400));
     }
-    eprintln!("main: dev server not ready at {address}, continuing with bounded navigation retries");
+    Err(format!(
+        "main: Vite module timed out after 150s ({entry}). Check pnpm dev and restart HexBench."
+    ))
 }
 
 /// The settings component calls take_pending_page in its mount effect. A browser
@@ -126,31 +128,27 @@ fn schedule_main_show(window: &tauri::WebviewWindow, generation: u64, reason: &'
 }
 
 fn watch_settings_load(window: tauri::WebviewWindow, generation: u64) {
-    let dev_url = if tauri::is_dev() {
-        window
-            .app_handle()
-            .config()
-            .build
-            .dev_url
-            .as_ref()
-            .and_then(|url| url.join("index.html").ok())
-    } else {
-        None
-    };
     thread::spawn(move || {
-        if let Some(url) = dev_url {
-            for attempt in 1..=2 {
-                thread::sleep(Duration::from_secs(4));
+        if tauri::is_dev() {
+            // Dependencies may still be transforming. Never navigate away from
+            // an in-flight module graph or expose a WebView2 error document.
+            for _ in 0..120 {
+                thread::sleep(Duration::from_secs(1));
                 if PENDING_SHOW.load(Ordering::SeqCst) != generation {
                     return;
                 }
-                // Explicitly navigate to Vite. Reloading the browser's error URL
-                // can leave the failed document in place.
-                log::warn!("main: React not mounted, retrying dev navigation {attempt}/2");
-                if let Err(error) = window.navigate(url.clone()) {
-                    log::warn!("main: dev navigation failed: {error}");
-                }
             }
+            use tauri_plugin_dialog::DialogExt;
+            log::error!("main: Vite entry loaded but React did not mount within 120s");
+            window
+                .app_handle()
+                .dialog()
+                .message(
+                    "设置页已等待两分钟。请检查 Vite 控制台是否有模块加载错误。页面加载完成后会自动显示。",
+                )
+                .title("HexBench 开发模式")
+                .show(|_| {});
+            return;
         }
         thread::sleep(Duration::from_millis(2500));
         if PENDING_SHOW.load(Ordering::SeqCst) == generation {
@@ -211,6 +209,9 @@ pub(super) fn open_main_now(app: &AppHandle) {
     check_update_if_stale(app);
     let _lifecycle = lock_main_lifecycle();
     if let Some(window) = app.get_webview_window("main") {
+        if tauri::is_dev() && PENDING_SHOW.load(Ordering::SeqCst) != 0 {
+            return;
+        }
         MAIN_SHOW_GEN.fetch_add(1, Ordering::SeqCst);
         show_main_window("reuse", &window);
         return;

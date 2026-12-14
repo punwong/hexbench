@@ -1318,7 +1318,10 @@ pub fn run() {
     let engine_shared = shared.clone();
 
     let context = tauri::generate_context!();
-    settings_window::wait_for_dev_server(context.config().build.dev_url.as_ref());
+    if let Err(error) = settings_window::wait_for_dev_server(context.config().build.dev_url.as_ref()) {
+        eprintln!("{error}");
+        return;
+    }
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
             // `hexbench-app --overlay` is a convenience for scripts and for
@@ -1722,16 +1725,12 @@ pub fn run() {
                         return;
                     }
                 }
-                // 一旦有东西被拖进来，就记下文件列表并开始盯光标（面板可能在中途才呼出）。
-                if let tauri::DragDropEvent::Enter { paths, .. } = &drop {
+                // Polling only updates hover state. Only Drop supplies file paths.
+                if let tauri::DragDropEvent::Enter { .. } = drop {
                     if hexbench_core::drop_target::is_dragging_out() {
                         return;
                     }
-                    let list: Vec<String> = paths
-                        .iter()
-                        .map(|path| path.to_string_lossy().to_string())
-                        .collect();
-                    watch_external_drag(window.app_handle().clone(), list);
+                    watch_external_drag(window.app_handle().clone());
                 }
                 // Windows 上拖放目标只挂在第一个 webview 上，事件会全部报给主窗口。
                 // 所以只要面板开着、光标又在面板里，就先交给面板处理。
@@ -1906,7 +1905,9 @@ pub fn run() {
                     return;
                 }
                 api.prevent_close();
-                let _ = window.app_handle().emit_to(window.label(), "note-close-requested", ());
+                if let Err(error) = notes::request_note_close(window.app_handle(), window.label()) {
+                    log::warn!("note: close request failed: {error}");
+                }
                 return;
             }
             // Other windows (launcher, overlay, fences) keep the cheap hide/show toggle.
