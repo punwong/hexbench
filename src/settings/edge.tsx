@@ -1,3 +1,5 @@
+import { edgeTabs, type EdgeTab } from "./navigation";
+import { Dialog } from "../components/ui";
 import { useEffect, useRef, useState } from "react";
 import type { Config, DisplayProfile, MonitorDto, RunningApp } from "../types";
 import {
@@ -23,17 +25,20 @@ import {
 import type { UpdateConfig } from "./changes";
 
 export function EdgePage({
+  tab, setTab,
   config,
   update,
   monitors,
   onPreview,
 }: {
+  tab: EdgeTab;
+  setTab: (value: EdgeTab) => void;
   config: Config;
   update: UpdateConfig;
   monitors: MonitorDto[];
   onPreview: () => void;
 }) {
-  const [tab, setTab] = useState<"trigger" | "guards">("trigger");
+
   const profiles = config.profiles;
   // 方案列表里的改名：同一时间只开一个输入框。
   const [renaming, setRenaming] = useState<string | null>(null);
@@ -80,6 +85,8 @@ export function EdgePage({
         </Row>
       </Card>
 
+      <Tabs value={tab} options={edgeTabs} onChange={setTab} />
+      {tab === "profiles" ? (
       <Card
         title="显示器方案"
         action={
@@ -90,7 +97,7 @@ export function EdgePage({
       >
         <Row
           label="按屏幕组合自动切换"
-          hint="接上或关掉虚拟屏、插拔显示器时自动套用对应的方案；第一次遇到的组合会直接把当前布局记成一套新方案"
+          hint="连接或断开显示器时自动应用对应布局。首次使用的屏幕组合会保存为新方案。"
         >
           <Toggle
             checked={profiles.autoSwitch}
@@ -100,7 +107,7 @@ export function EdgePage({
         {profiles.items.length === 0 ? (
           <EmptyState
             title="还没有方案"
-            hint="第一次遇到一组屏幕时会自动记一套；也可以用右上角「保存当前布局」手动建"
+            hint="点击「保存当前布局」，为这组显示器创建方案。"
           />
         ) : (
           <div className="profile-list">
@@ -159,15 +166,7 @@ export function EdgePage({
         )}
         {error && <p className="sub">{error}</p>}
       </Card>
-      <Tabs
-        value={tab}
-        options={[
-          { value: "trigger", label: "触发" },
-          { value: "guards", label: "防误触" },
-        ]}
-        onChange={setTab}
-      />
-      {tab === "trigger" ? (
+      ) : tab === "trigger" ? (
         <>
           <TriggerPage
             config={config}
@@ -204,7 +203,7 @@ export function TriggerPage({
   return (
     <div className="stack">
       <Card
-        title="预览"
+        title="触发预览"
         action={
           <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
             <span className="sub">
@@ -238,8 +237,8 @@ export function TriggerPage({
         </p>
       </Card>
 
-      <Card title="触发带">
-        <Row label="贴哪条边" hint="选「上下」再配「两侧」就是四个角">
+      <Card title="触发区域">
+        <Row label="垂直位置" hint="选择「上下」和「两侧」即可在屏幕四角触发。">
           <Segmented
             value={config.trigger.position}
             options={[
@@ -250,7 +249,7 @@ export function TriggerPage({
             onChange={(value) => update({ trigger: { position: value } })}
           />
         </Row>
-        <Row label="左右两侧">
+        <Row label="触发边缘">
           <Segmented
             value={config.trigger.sides}
             options={[
@@ -261,7 +260,7 @@ export function TriggerPage({
             onChange={(value) => update({ trigger: { sides: value } })}
           />
         </Row>
-        <Row label="占屏高比例" hint="每块屏按自己的高度计算">
+        <Row label="区域高度" hint="按各显示器的高度计算。">
           <Slider
             value={Math.round(config.trigger.ratio * 100)}
             min={3}
@@ -276,8 +275,8 @@ export function TriggerPage({
       {/* 调好触发带就够用了；时序、光标回位、轮询这些平时不用动，收起来。 */}
       <Card>
         <details className="adv-details">
-          <summary>高级：时序与光标</summary>
-          <Row label="停留阈值" hint="光标在触发带里停多久才切换">
+          <summary>高级选项 · 响应速度与光标</summary>
+          <Row label="触发等待时间" hint="在触发区域停留多久后切换。">
             <NumberField
               value={config.trigger.dwellMs}
               min={0}
@@ -287,7 +286,7 @@ export function TriggerPage({
               onChange={(value) => update({ trigger: { dwellMs: value } })}
             />
           </Row>
-          <Row label="冷却" hint="两次触发的最小间隔">
+          <Row label="重复触发间隔">
             <NumberField
               value={config.trigger.cooldownMs}
               min={200}
@@ -297,13 +296,13 @@ export function TriggerPage({
               onChange={(value) => update({ trigger: { cooldownMs: value } })}
             />
           </Row>
-          <Row label="触发后向内推" hint="同时充当「离开触发区」，避免连续切换">
+          <Row label="切换后移开光标" hint="将光标移出触发区域，避免连续切换。">
             <Toggle
               checked={config.trigger.restoreCursor}
               onChange={(value) => update({ trigger: { restoreCursor: value } })}
             />
           </Row>
-          <Row label="内推距离">
+          <Row label="光标移动距离">
             <NumberField
               value={config.trigger.restoreOffsetPx}
               min={8}
@@ -313,7 +312,7 @@ export function TriggerPage({
               onChange={(value) => update({ trigger: { restoreOffsetPx: value } })}
             />
           </Row>
-          <Row label="轮询间隔" hint="越小越跟手，也越费电">
+          <Row label="检测间隔" hint="间隔越短，响应越快，耗电也越多。">
             <NumberField
               value={config.trigger.pollMs}
               min={20}
@@ -388,12 +387,12 @@ function AppPicker({
   );
 
   return (
-    <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label={title}>
-      <div className="modal">
+    <Dialog title={title} onCancel={onClose}>
         <h2>{title}</h2>
         <p>{hint}</p>
         <input
-          autoFocus
+          data-initial-focus
+          aria-label="搜索应用"
           className="search"
           value={query}
           placeholder="搜索进程名或窗口标题…"
@@ -431,8 +430,7 @@ function AppPicker({
             关闭
           </button>
         </div>
-      </div>
-    </div>
+    </Dialog>
   );
 }
 
@@ -461,7 +459,7 @@ export function GuardsPage({
 
   return (
     <div className="stack">
-      <Card title="什么时候不触发">
+      <Card title="暂停触发的情形">
         <Row label="鼠标按键按下时" hint="拖拽、框选、拖窗口都不误触">
           <Toggle
             checked={config.guard.skipWhenButtonDown}
@@ -484,7 +482,7 @@ export function GuardsPage({
       </Card>
 
       <Card
-        title="进程黑名单"
+        title="排除的应用"
         action={
           <button type="button" className="btn" onClick={openPicker}>
             添加应用

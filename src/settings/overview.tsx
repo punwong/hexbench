@@ -1,105 +1,97 @@
-import type { ReactNode } from "react";
-import { Crosshair, Keyboard, LayoutGrid, Rocket } from "lucide-react";
+import { ChevronRight, Folder, Globe, KeyRound, Palette, AlertTriangle } from "lucide-react";
 import type { Config, Snapshot } from "../types";
-import { Card, Toggle } from "../components/ui";
+import { Toggle } from "../components/ui";
 import type { UpdateConfig } from "./changes";
+import { pages, type Destination } from "./navigation";
 
-function ToolRow({
-  icon,
-  name,
-  hint,
-  keycap,
-  enabled,
-  onToggle,
-  onOpen,
-}: {
-  icon: ReactNode;
-  name: string;
-  hint: string;
-  keycap?: string;
-  enabled: boolean;
-  onToggle: (value: boolean) => void;
-  onOpen: () => void;
-}) {
-  return (
-    <div className="tool">
-      <span className="tool-icon">{icon}</span>
-      <span className="tool-text">
-        <span className="tool-name">
-          {name}
-          {keycap && <kbd>{keycap}</kbd>}
-        </span>
-        <span className="tool-hint">{hint}</span>
-      </span>
-      <button type="button" className="btn" onClick={onOpen}>
-        设置
-      </button>
-      <Toggle checked={enabled} onChange={onToggle} />
-    </div>
-  );
+type Tool = "launcher" | "edge" | "desktop" | "keyboard";
+
+// Miniature views of the four tools use the same frame and stroke weight.
+function Illustration({ tool }: { tool: Tool }) {
+  return <svg className="tool-art" width="76" height="52" viewBox="0 0 76 52"
+    fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+    {tool === "launcher" && <>
+      <rect x="9" y="6" width="58" height="40" rx="6" />
+      <path d="M26 7v38M15 15h5m-5 6h5m-5 6h3M33 14h26" />
+      {[32, 43, 54].map(x => <rect key={x} x={x} y="21" width="7" height="7" rx="1.5" fill="currentColor" opacity=".7"/>)}
+      <path d="M33 35h5m6 0h5m6 0h5"/>
+    </>}
+    {tool === "edge" && <>
+      <rect x="13" y="7" width="50" height="33" rx="4"/>
+      <path d="M31 46h14M38 40v6M26 24h23m-6-6 6 6-6 6"/>
+      <path strokeWidth="3.2" d="M7 17v13m62-13v13"/>
+    </>}
+    {tool === "desktop" && <>
+      <rect x="7" y="7" width="28" height="38" rx="4"/>
+      <rect x="41" y="7" width="28" height="16" rx="4"/>
+      <rect x="41" y="29" width="28" height="16" rx="4"/>
+      <path d="M13 14h10m24 0h9m-9 22h11"/>
+      <path strokeWidth="4" strokeDasharray="1 7" d="M14 23h18M14 31h18"/>
+    </>}
+    {tool === "keyboard" && <>
+      <rect x="5" y="10" width="66" height="33" rx="5" />
+      <path strokeWidth="3.5" strokeDasharray="1 7" d="M13 18h51M16 26h44"/>
+      <path strokeWidth="3" d="M14 34h3m7 0h26m8 0h4"/>
+    </>}
+  </svg>;
 }
 
-export function Overview({
-  snap,
-  config,
-  update,
-  onOpen,
-}: {
+const shortcuts: [typeof Globe, Destination][] = [
+  [Folder, { page: "launcher", tab: "items", title: "分类目录" }],
+  [Globe, { page: "launcher", tab: "sites", title: "内置网页" }],
+  [KeyRound, { page: "hotkeys", title: "快捷键" }],
+  [Palette, { page: "general", title: "主题" }],
+];
+
+export function Overview({ snap, config, update, onOpen, onPick }: {
   snap: Snapshot;
   config: Config;
   update: UpdateConfig;
-  onOpen: (page: "edge" | "launcher" | "desktop" | "keyboard") => void;
+  onOpen: (page: Tool) => void;
+  onPick: (item: Destination) => void;
 }) {
-  const desktops = snap.desktopCount;
+  const { launcher, desktop, keyboard, trigger } = config;
+  const rules = desktop.fences.reduce((total, fence) => total + (fence.rules?.length ?? 0), 0);
+  const side = { both: "左右边缘", left: "左边缘", right: "右边缘" }[trigger.sides];
+  const tools: { tool: Tool; hint: string; enabled: boolean; keycap?: string; toggle: (value: boolean) => void }[] = [
+    { tool: "launcher", keycap: config.hotkeys.launcher, enabled: launcher.enabled,
+      hint: [launcher.root ? "已设置分类" : "未设置分类", launcher.folders.length + " 个固定文件夹",
+        launcher.webEnabled && launcher.sites.length + " 个网页", config.notes.enabled && "便签"].filter(Boolean).join(" · "),
+      toggle: enabled => update({ launcher: { enabled } }) },
+    { tool: "edge", enabled: config.enabled,
+      hint: [snap.paused && "已暂停", side, snap.desktopCount ? snap.desktopCount + " 个虚拟桌面" : "切换虚拟桌面"].filter(Boolean).join(" · "),
+      toggle: enabled => update({ enabled }) },
+    { tool: "desktop", enabled: desktop.enabled,
+      hint: desktop.fences.length ? `${desktop.fences.length} 个格子 · ${rules} 条整理规则` : "选择文件夹或新建收纳盒",
+      toggle: enabled => update({ desktop: { enabled } }) },
+    { tool: "keyboard", enabled: keyboard.enabled, keycap: keyboard.hotkey,
+      hint: [keyboard.floatingIcon ? "显示悬浮图标" : "隐藏悬浮图标", keyboard.numpad ? "含数字小键盘" : "紧凑布局"].join(" · "),
+      toggle: enabled => update({ keyboard: { enabled } }) },
+  ];
   return (
-    <div className="stack">
-      <Card title="工具">
-        <div className="tools">
-          <ToolRow
-            icon={<Rocket size={18} />}
-            name="快捷面板"
-            hint="呼出面板，找文件、搬文件、写便签"
-            keycap={config.hotkeys.launcher}
-            enabled={config.launcher.enabled}
-            onToggle={(value) => update({ launcher: { enabled: value } })}
-            onOpen={() => onOpen("launcher")}
-          />
-
-          <ToolRow
-            icon={<Crosshair size={18} />}
-            name="边缘桌面"
-            hint={
-              desktops
-                ? `鼠标贴到屏幕最外侧边缘切换虚拟桌面（当前 ${desktops} 个）`
-                : "鼠标贴到屏幕最外侧边缘切换虚拟桌面"
-            }
-            enabled={config.enabled}
-            onToggle={(value) => update({ enabled: value })}
-            onOpen={() => onOpen("edge")}
-          />
-          <ToolRow
-            icon={<LayoutGrid size={18} />}
-            name="桌面格子"
-            hint="把文件夹钉在桌面上，随时取用"
-            enabled={config.desktop.enabled}
-            onToggle={(value) => update({ desktop: { enabled: value } })}
-            onOpen={() => onOpen("desktop")}
-          />
-          <ToolRow
-            icon={<Keyboard size={18} />}
-            name="虚拟键盘"
-            hint={
-              config.keyboard.hotkey
-                ? `热键呼出的全尺寸软键盘（${config.keyboard.hotkey}）`
-                : "热键呼出的全尺寸软键盘"
-            }
-            keycap={config.keyboard.hotkey}
-            enabled={config.keyboard.enabled}
-            onToggle={(value) => update({ keyboard: { enabled: value } })}
-            onOpen={() => onOpen("keyboard")}
-          />
-        </div>
-      </Card>
+    <div className="stack overview">
+      {snap.hotkeyError && <button className="shortcut-warning" onClick={() => onPick({ page: "hotkeys", title: "快捷键" })}>
+        <AlertTriangle size={16}/>快捷键注册失败，检查是否存在冲突<ChevronRight size={16}/>
+      </button>}
+      <section aria-label="工具" className="tools">
+        {tools.map(({tool, hint, enabled, keycap, toggle}) =>
+          <div key={tool} className={`tool ${enabled ? "" : "inactive"}`}>
+            <button className="tool-open" onClick={() => onOpen(tool)} aria-label={"设置" + pages[tool]}>
+              <Illustration tool={tool}/>
+              <span className="tool-text">
+                <span className="tool-name">{pages[tool]}{keycap && <kbd>{keycap}</kbd>}</span>
+                <span className="tool-hint" title={hint}>{hint}</span>
+              </span>
+              <ChevronRight size={16}/>
+            </button>
+            <Toggle label={"启用" + pages[tool]} checked={enabled} onChange={toggle} />
+          </div>)}
+      </section>
+      <div className="quick-links" aria-label="常用设置">
+        {shortcuts.map(([Icon, item]) => <button key={item.title} onClick={() => onPick(item)}>
+          <Icon size={15}/>{item.title}
+        </button>)}
+      </div>
     </div>
   );
 }

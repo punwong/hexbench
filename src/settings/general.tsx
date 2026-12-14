@@ -48,27 +48,24 @@ function SyncCard({ config }: { config: Config }) {
       <p className="sub" style={{ marginTop: 0 }}>
         请使用可信的 HTTPS 地址。服务器会收到认证凭据。同步文件包含用户名、地址、路径和布局，密码字段会清空。
       </p>
-      <Row label="地址" hint="指向一个已存在的目录，例如 https://dav.example.com/hexbench/">
-        <input
+      <Row label="地址" hint="填写已有的 WebDAV 目录地址。">
+        <input aria-label="WebDAV 地址"
           className="phrase-text"
-          style={{ width: 330 }}
           value={url}
           placeholder="https://…/hexbench/"
           onChange={(event) => setUrl(event.target.value)}
         />
       </Row>
       <Row label="用户名">
-        <input
+        <input aria-label="WebDAV 用户名"
           className="phrase-text"
-          style={{ width: 220 }}
           value={user}
           onChange={(event) => setUser(event.target.value)}
         />
       </Row>
       <Row label="密码">
-        <input
+        <input aria-label="WebDAV 密码"
           className="phrase-text"
-          style={{ width: 220 }}
           type="password"
           value={pass}
           placeholder={config.sync.password ? "已保存，留空不修改" : ""}
@@ -151,7 +148,7 @@ export function GeneralPage({
   return (
     <div className="stack">
       <Card title="常规">
-        <Row label="开机自动启动" hint="只进托盘，不弹窗">
+        <Row label="开机自动启动" hint="登录 Windows 后在系统托盘运行。">
           <Toggle checked={snap.autostart} onChange={onAutostart} />
         </Row>
         <Row label="主题">
@@ -173,7 +170,7 @@ export function GeneralPage({
             {snap.monitors.map((m) => `${m.w}×${m.h}`).join(" + ") || "—"}
           </span>
         </Row>
-        <Row label="重新读取布局" hint="插拔显示器后如果没自动刷新，点一下">
+        <Row label="刷新显示器布局" hint="连接或断开显示器后，可手动重新检测。">
           <button type="button" className="btn" onClick={onRefresh}>
             刷新
           </button>
@@ -184,8 +181,8 @@ export function GeneralPage({
 
       <SyncCard config={config} />
 
-      <Card title="配置">
-        <div className="mono" style={{ wordBreak: "break-all", color: "var(--muted)" }}>
+      <Card title="配置文件">
+        <div className="mono selectable" style={{ wordBreak: "break-all", color: "var(--muted)" }}>
           {snap.configPath}
         </div>
         <div style={{ marginTop: 12 }}>
@@ -230,7 +227,7 @@ function StorageCard() {
   return (
     <Card title="存储">
       {items.length === 0 ? (
-        <EmptyState title="还没有缓存" hint="打开过的缩略图会缓存在这里。" />
+        <EmptyState title="还没有缓存" hint="浏览文件时会在此保存缩略图。" />
       ) : (
         items.map((item) => (
           <Row

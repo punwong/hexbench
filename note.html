@@ -3,35 +3,8 @@
   <head>
     <meta charset="UTF-8" />
     <title>HexBench 便签</title>
+    <link rel="stylesheet" href="/src/desktop-theme.css" />
     <style>
-      /* 和呼出面板 / 设置窗口同一套颜色：便签是桌面上的一个小窗，不该另起一套。 */
-      :root {
-        --bg: #ffffff;
-        --surface: #f7f7f8;
-        --surface-2: #efeff1;
-        --text: #0d0d0d;
-        --muted: #6b6b6b;
-        --line: rgba(0, 0, 0, 0.08);
-        --accent: #2f6fed;
-        --danger: #c62828;
-        /* 便签自己的暖色：只用在标题栏圆点上，和桌面上的纸片对应。 */
-        --note: #e0a52c;
-        --ease: cubic-bezier(0.2, 0, 0, 1);
-        color-scheme: light;
-      }
-
-      :root[data-theme="dark"] {
-        --bg: #0d0d0d;
-        --surface: #191919;
-        --surface-2: #232323;
-        --text: #ececec;
-        --muted: #9b9b9b;
-        --line: rgba(255, 255, 255, 0.1);
-        --accent: #6ea0ff;
-        --danger: #ff8a8a;
-        color-scheme: dark;
-      }
-
       html,
       body {
         margin: 0;
@@ -387,6 +360,23 @@
         background: rgba(255, 255, 255, 0.3);
         border: 2px solid transparent;
         background-clip: padding-box;
+      }
+      .bar { background: var(--surface); }
+      .bar-title { font-size: 13px; font-weight: 600; }
+      .status { font-variant-numeric: tabular-nums; }
+      .status.saving { color: var(--accent); }
+      .tool:hover:not(:disabled,.close) { color: var(--accent); background: var(--pick); }
+      .md, .body-input { font-size: 14px; line-height: 1.72; overflow-wrap: anywhere; }
+      .md img { display: block; max-width: 100%; height: auto; margin-block: 10px; border-radius: 6px; }
+      .md pre { overflow-x: auto; border: 1px solid var(--line); }
+      .md blockquote { border-left-color: var(--accent); }
+      .title-input:focus { border-bottom-color: var(--accent); }
+      .note ::selection { background: var(--pick); color: var(--text); }
+      @media (max-width: 300px) {
+        .bar { gap: 2px; padding-left: 7px; }
+        .bar .tool { width: 23px; }
+        .status.saved, .bar .dot { display: none; }
+        .body-input { margin-inline: 10px; }
       }
     </style>
   </head>

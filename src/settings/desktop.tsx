@@ -25,7 +25,7 @@ import {
   openPath,
   pickFolder,
 } from "../api";
-import { Card, ConfirmDialog, EmptyState, Row, Slider, Toggle } from "../components/ui";
+import { Card, Dialog, ConfirmDialog, EmptyState, Row, Slider, Toggle } from "../components/ui";
 import type { UpdateConfig } from "./changes";
 import { formatBytes, EyeButton, folderLabel } from "./common";
 
@@ -33,6 +33,8 @@ import { formatBytes, EyeButton, folderLabel } from "./common";
 /// 后端会给新规则补 id，回来的是同一份内容，所以直接按规则数组整份提交。
 function FenceRulesEditor({ fence }: { fence: FenceSettings }) {
   const [draft, setDraft] = useState<FenceRule[]>(fence.rules ?? []);
+  // 编辑时保留逗号和空格，失焦后再转成后缀列表。
+  const [extensions, setExtensions] = useState<{ index: number; text: string } | null>(null);
   const [known, setKnown] = useState<KnownFolders | null>(null);
   const [preview, setPreview] = useState<{ total: number; names: string[] } | null>(null);
   const [note, setNote] = useState<string | null>(null);
@@ -54,6 +56,7 @@ function FenceRulesEditor({ fence }: { fence: FenceSettings }) {
 
   const save = (next: FenceRule[]) => {
     setDraft(next);
+    setPreview(null);
     setNote(null);
     // 这份就是接下来会从 config 回来的内容：先记下，保存期间别的设置触发
     // 刷新时就不会把用户正在敲的字换回旧的。
@@ -139,9 +142,9 @@ function FenceRulesEditor({ fence }: { fence: FenceSettings }) {
   return (
     <div className="rule-editor">
       <p className="sub" style={{ marginTop: 0 }}>
-        来源目录的文件按规则收进盒子；每次整理算一步撤销（Ctrl+Z）。
+        符合规则的文件将移入此收纳盒。建议先预览整理结果，可用 Ctrl+Z 撤销。
       </p>
-      <Row label="自动整理" hint="来源目录一有变化就按规则收；关掉只能手动点「立即整理」">
+      <Row label="自动整理" hint="来源文件夹发生变化时自动执行规则。关闭后仍可手动整理。">
         <Toggle
           checked={fence.rulesAuto}
           onChange={(value) => void fenceUpdate(fence.id, { rulesAuto: value })}
@@ -149,13 +152,14 @@ function FenceRulesEditor({ fence }: { fence: FenceSettings }) {
       </Row>
       {draft.length === 0 && (
         <div className="row-hint">
-          还没有规则，现在就是普通收纳盒。
+          添加规则，指定来源文件夹和要整理的文件。
         </div>
       )}
       {draft.map((rule, index) => (
         <div className="rule-card" key={rule.id || index}>
           <div className="rule-head">
             <Toggle
+              label={`启用第 ${index + 1} 条规则`}
               checked={rule.enabled}
               onChange={(value) =>
                 save(draft.map((item, at) => (at === index ? { ...item, enabled: value } : item)))
@@ -165,7 +169,8 @@ function FenceRulesEditor({ fence }: { fence: FenceSettings }) {
               className="side-input"
               style={{ flex: 1 }}
               value={rule.name}
-              placeholder="规则名（也是默认子目录名）"
+              aria-label={`第 ${index + 1} 条规则名称`}
+              placeholder="规则名（默认子目录名）"
               onChange={(event) => patch(index, { name: event.target.value })}
               onBlur={() => save(draft)}
             />
@@ -183,17 +188,15 @@ function FenceRulesEditor({ fence }: { fence: FenceSettings }) {
               后缀
               <input
                 className="side-input"
-                value={rule.exts.join(", ")}
-                placeholder="png, jpg（空 = 不限）"
-                onChange={(event) =>
-                  patch(index, {
-                    exts: event.target.value
-                      .split(/[,，\s]+/)
-                      .map((ext) => ext.trim())
-                      .filter(Boolean),
-                  })
-                }
-                onBlur={() => save(draft)}
+                value={extensions?.index === index ? extensions.text : rule.exts.join(", ")}
+                placeholder="png, jpg（留空不限）"
+                onChange={event => setExtensions({ index, text: event.target.value })}
+                onBlur={event => {
+                  setExtensions(null);
+                  if (extensions?.index !== index) return;
+                  const exts = event.currentTarget.value.split(/[,，\s]+/).filter(Boolean);
+                  save(draft.map((item, at) => at === index ? { ...item, exts } : item));
+                }}
               />
             </label>
             <label>
@@ -255,7 +258,7 @@ function FenceRulesEditor({ fence }: { fence: FenceSettings }) {
           <div className="rule-sources">
             <span className="row-label">来源</span>
             {rule.sources.length === 0 && (
-              <span className="row-hint">还没有来源，这条规则不会收任何文件</span>
+              <span className="row-hint">选择来源文件夹后，规则才会生效。</span>
             )}
             {rule.sources.map((source) => (
               <span className="chip" key={source} title={source}>
@@ -379,6 +382,7 @@ export function DesktopPage({
   // 哪一格的整理规则展开着（同一时间只开一个）。
   const [openRules, setOpenRules] = useState<string | null>(null);
   // 删除收纳盒前问文件怎么处理；普通格子 / 空收纳盒直接确认删掉。
+  const [fileChoice, setFileChoice] = useState<"keep" | "release" | "purge">("keep");
   const [deleting, setDeleting] = useState<{
     fence: FenceSettings;
     info: FenceBoxInfo;
@@ -459,6 +463,7 @@ export function DesktopPage({
       try {
         const info = await fenceBoxInfo(fence.id);
         if (info && (info.items || info.folders || info.skipped)) {
+          setFileChoice("keep");
           setDeleting({ fence, info });
           return;
         }
@@ -480,43 +485,15 @@ export function DesktopPage({
   return (
     <div className="stack">
       <Card>
-        <Row label="开启桌面格子" hint="关掉后桌面上的格子会消失，位置和设置会保留">
+        <Row label="启用桌面格子" hint="关闭仅隐藏格子，保留位置和设置。">
           <Toggle
             checked={desktop.enabled}
             onChange={(value) => update({ desktop: { enabled: value } })}
           />
         </Row>
-        <Row label="按 Win+D 时保持可见">
-          <Toggle
-            checked={desktop.keepOnShowDesktop}
-            onChange={(value) => update({ desktop: { keepOnShowDesktop: value } })}
-          />
-        </Row>
-        <Row label="移动时吸附" hint="按住 Alt 拖动可临时暂停；对齐时显示参考线">
-          <Toggle
-            checked={desktop.snap}
-            onChange={(value) => update({ desktop: { snap: value } })}
-          />
-        </Row>
-        <Row label="吸附到 8px 网格" hint="不贴边时也按网格对齐">
-          <Toggle
-            checked={desktop.snapGrid}
-            onChange={(value) => update({ desktop: { snapGrid: value } })}
-          />
-        </Row>
-        <Row
-          label="双击桌面全部收起"
-          hint="双击桌面空白处把桌面图标和格子一起收起来，再双击一次恢复；双击图标本身不受影响"
-        >
-          <Toggle
-            checked={desktop.hideIconsOnDoubleClick}
-            onChange={(value) => update({ desktop: { hideIconsOnDoubleClick: value } })}
-          />
-        </Row>
       </Card>
-
       <Card
-        title="格子"
+        title="格子管理"
         action={
           <div style={{ display: "flex", gap: 8 }}>
             <button type="button" className="btn" disabled={busy || fences.length >= 8} onClick={() => void addFence()}>
@@ -629,7 +606,7 @@ export function DesktopPage({
                       <button
                         type="button"
                         className="icon-btn danger"
-                        title="删除这个格子"
+                        title="移除格子"
                         onClick={() => void askDelete(fence)}
                       >
                         <Trash2 size={16} />
@@ -643,7 +620,7 @@ export function DesktopPage({
           </div>
         )}
         <div className="row-hint" style={{ marginTop: 10 }}>
-          拖动标题栏移动，双击卷起，Alt+滚轮缩放。
+          拖动标题栏移动格子，双击折叠。按住 Alt 并滚动滚轮可缩放。
         </div>
         {error && <div className="row-error">{error}</div>}
         {fences.length >= 8 && (
@@ -653,8 +630,38 @@ export function DesktopPage({
         )}
       </Card>
 
+      <Card title="桌面与对齐">
+        <Row label="按 Win+D 时保持可见">
+          <Toggle
+            checked={desktop.keepOnShowDesktop}
+            onChange={(value) => update({ desktop: { keepOnShowDesktop: value } })}
+          />
+        </Row>
+        <Row label="移动时吸附" hint="拖动时显示对齐参考线，按住 Alt 暂停吸附。">
+          <Toggle
+            checked={desktop.snap}
+            onChange={(value) => update({ desktop: { snap: value } })}
+          />
+        </Row>
+        <Row label="吸附到 8px 网格" hint="拖动时按固定间距对齐。">
+          <Toggle
+            checked={desktop.snapGrid}
+            onChange={(value) => update({ desktop: { snapGrid: value } })}
+          />
+        </Row>
+        <Row
+          label="双击桌面全部收起"
+          hint="双击桌面空白处把桌面图标和格子一起收起来，再双击一次恢复；双击图标本身不受影响"
+        >
+          <Toggle
+            checked={desktop.hideIconsOnDoubleClick}
+            onChange={(value) => update({ desktop: { hideIconsOnDoubleClick: value } })}
+          />
+        </Row>
+      </Card>
+
       <Card title="外观">
-        <Row label="不透明度" hint="太低会影响阅读">
+        <Row label="不透明度" hint="数值越高，透出的桌面背景越少。">
           <Slider
             value={opacity}
             min={30}
@@ -682,38 +689,42 @@ export function DesktopPage({
       </Card>
 
       {deleting && (
-        <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="删除收纳盒">
-          <div className="modal">
-            <h2>删除「{deleting.fence.title || "收纳盒"}」？</h2>
-            <p>
-              包含子目录共 {deleting.info.items} 个文件、{deleting.info.folders} 个文件夹，
-              文件大小 {formatBytes(deleting.info.bytes)}。
-              {deleting.info.skipped > 0 && (
-                <strong>有 {deleting.info.skipped} 处链接或无法读取的项目未计入，实际内容可能更多。</strong>
-              )}
-              请选择如何处理整个收纳盒的内容。
-            </p>
-            <div className="modal-actions" style={{ flexWrap: "wrap", justifyContent: "flex-end" }}>
-              <button type="button" className="btn" onClick={() => setDeleting(null)}>
-                取消
-              </button>
-              <button type="button" className="btn" onClick={() => finishDelete("keep")}>
-                保留文件
-              </button>
-              <button type="button" className="btn danger" onClick={() => finishDelete("purge")}>
-                删到回收站
-              </button>
-              <button type="button" className="btn primary" onClick={() => finishDelete("release")}>
-                移到桌面
-              </button>
-            </div>
+        <Dialog title="移除收纳盒" onCancel={() => setDeleting(null)}>
+          <h2>移除「{deleting.fence.title || "收纳盒"}」</h2>
+          <p>含子目录共 {deleting.info.items} 个文件、{deleting.info.folders} 个文件夹，占用 {formatBytes(deleting.info.bytes)}。
+            {deleting.info.skipped > 0 &&
+              <strong>另有 {deleting.info.skipped} 处链接或无法读取的项目未计入统计。</strong>}
+          </p>
+          <fieldset className="removal-options">
+            <legend>如何处理其中的文件？</legend>
+            {([
+              ["keep", "保留在原位置", "仅移除桌面格子。文件仍保存在下方的收纳目录。"],
+              ["release", "移到桌面", "将文件和子文件夹移到系统桌面。"],
+              ["purge", "移至回收站", "将收纳盒中的全部文件和子文件夹移至回收站。"],
+            ] as const).map(([mode, label, hint]) =>
+              <label key={mode} className={mode}>
+                <input type="radio" name="file-choice" checked={fileChoice === mode}
+                  onChange={() => setFileChoice(mode)} />
+                <span><b>{label}</b><small>{hint}</small>
+                  {mode === "keep" && <code className="selectable">{deleting.fence.path}</code>}
+                </span>
+              </label>)}
+          </fieldset>
+          <div className="modal-actions">
+            <button data-initial-focus type="button" className="btn" onClick={() => setDeleting(null)}>取消</button>
+            <button type="button" className={fileChoice === "purge" ? "btn danger" : "btn primary"}
+              onClick={() => finishDelete(fileChoice)}>
+              {{ keep: "仅移除收纳盒", release: "移到桌面并移除", purge: "移至回收站并移除" }[fileChoice]}
+            </button>
           </div>
-        </div>
+        </Dialog>
       )}
 
       <ConfirmDialog
         open={confirmDelete !== null}
-        title={`删除「${
+        danger={false}
+        confirmLabel="移除格子"
+        title={`移除「${
           confirmDelete?.title ||
           (confirmDelete ? folderLabel(confirmDelete.path) : "")
         }」？`}
@@ -728,7 +739,7 @@ export function DesktopPage({
       >
         {confirmDelete?.kind === "bucket"
           ? "收纳盒里的文件会留在收纳目录里，之后也能从那里找回。"
-          : "只删掉这个格子，文件夹和里面的文件不受影响。"}
+          : "仅从桌面移除格子，原文件夹及其中的文件会保留。"}
       </ConfirmDialog>
     </div>
   );

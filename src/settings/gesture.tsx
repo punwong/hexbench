@@ -18,12 +18,13 @@ export function GesturePage({ config, update }: { config: Config; update: Update
         <Row label="启用手势">
           <Toggle checked={g.enabled} onChange={(value) => set({ enabled: value })} />
         </Row>
-        <Row label="方向" hint="向左滑动对应哪个动作">
+        <fieldset className="fieldset" disabled={!g.enabled}>
+        <Row label="左滑操作" hint="向右滑动执行相反操作。">
           <Segmented
             value={g.invertDirection ? "leftForward" : "leftBack"}
             options={[
-              { value: "leftBack", label: "左滑 → 后退" },
-              { value: "leftForward", label: "左滑 → 前进" },
+              { value: "leftBack", label: "后退" },
+              { value: "leftForward", label: "前进" },
             ]}
             onChange={(value) => set({ invertDirection: value === "leftForward" })}
           />
@@ -38,9 +39,10 @@ export function GesturePage({ config, update }: { config: Config; update: Update
             format={(value) => `${value} px`}
           />
         </Row>
-        <Row label="显示轨迹" hint="按住右键滑动时画出轨迹线，并在光标旁显示方向">
+        <Row label="显示轨迹" hint="滑动时显示轨迹线和方向。">
           <Toggle checked={g.showTrail} onChange={(value) => set({ showTrail: value })} />
         </Row>
+        </fieldset>
       </Card>
     </div>
   );

@@ -1,3 +1,4 @@
+import { launcherTabs, type LauncherTab } from "./navigation";
 import { useEffect, useState } from "react";
 import type { LauncherCategoryInfo } from "../api";
 import type { Config } from "../types";
@@ -25,7 +26,7 @@ import { SortableRows, EyeButton, moveItem, folderLabel } from "./common";
 
 /**
  * 快捷面板：一个键呼出的面板。设置分成三块，对应三个标签：
- *   分类 —— 根目录下的每个子文件夹就是一个分类；
+ *   分类 —— 根目录下的每个子文件夹对应一个分类。；
  *   固定文件夹 —— 另外钉住的几个普通文件夹；
  *   内置网页 —— 网页窗口顶栏上的那些站点。
  */
@@ -37,8 +38,8 @@ export function LauncherPage({
 }: {
   config: Config;
   update: UpdateConfig;
-  tab: "items" | "folders" | "sites" | "notes";
-  onTabChange: (tab: "items" | "folders" | "sites" | "notes") => void;
+  tab: LauncherTab;
+  onTabChange: (tab: LauncherTab) => void;
 }) {
   const root = config.launcher.root;
   const webOn = config.launcher.webEnabled !== false;
@@ -123,57 +124,22 @@ export function LauncherPage({
   return (
     <div className="stack">
       <Card>
-        <Row label="启用快捷面板" hint="关掉后热键和面板都不再生效">
+        <Row label="启用快捷面板" hint="关闭后，快捷键也将停用。">
           <Toggle
             checked={config.launcher.enabled}
             onChange={(value) => update({ launcher: { enabled: value } })}
           />
         </Row>
       </Card>
-      <Tabs
-        value={tab}
-        onChange={(value) =>
-          onTabChange(value as "items" | "folders" | "sites" | "notes")
-        }
-        options={[
-          { value: "items", label: "分类" },
-          { value: "folders", label: "固定文件夹" },
-          { value: "sites", label: "内置网页" },
-          { value: "notes", label: "便签" },
-        ]}
-      />
+      <Tabs value={tab} onChange={onTabChange} options={launcherTabs} />
 
-      {tab === "items" ? (
-        <Card>
-          <Row label="根目录" hint="每个子文件夹就是一个分类">
-            <div className="hotkey-cell">
-              <code>{root || "未选择"}</code>
-              <button type="button" className="btn" onClick={() => void chooseRoot()}>
-                选择
-              </button>
-              <button
-                type="button"
-                className="btn"
-                disabled={!root}
-                onClick={() => setAskClear("root")}
-              >
-                清空…
-              </button>
-            </div>
+      {tab === "layout" ? (
+        <Card title="位置与大小">
+          <Row label="打开位置">
+            <Segmented value={config.launcher.followCursor ? "cursor" : "center"}
+              options={[{ value: "cursor", label: "鼠标附近" }, { value: "center", label: "屏幕中央" }]}
+              onChange={value => update({ launcher: { followCursor: value === "cursor" } })} />
           </Row>
-
-          <Row label="呼出位置">
-            <div className="hotkey-cell">
-              <Toggle
-                checked={config.launcher.followCursor}
-                onChange={(value) => update({ launcher: { followCursor: value } })}
-              />
-              <span style={{ fontSize: 12.5, color: "var(--muted)" }}>
-                {config.launcher.followCursor ? "贴着鼠标" : "屏幕居中"}
-              </span>
-            </div>
-          </Row>
-
           <Row label="面板宽度" hint="占工作区宽度">
             <Slider
               value={config.launcher.widthPercent}
@@ -200,17 +166,37 @@ export function LauncherPage({
               onChange={(next) => update({ launcher: { panelRememberSize: next } })}
             />
           </Row>
-          <Row label="记住浏览位置" hint="下次呼出回到上次停的文件夹">
+          <Row label="记住浏览位置" hint="下次打开时回到上次浏览的文件夹。">
             <Toggle
               checked={config.launcher.rememberLocation}
               onChange={(value) => update({ launcher: { rememberLocation: value } })}
             />
           </Row>
 
+        </Card>
+      ) : tab === "items" ? (
+        <Card>
+          <Row label="分类目录" hint="每个子文件夹对应一个分类。">
+            <div className="hotkey-cell">
+              <code title={root}>{root || "未选择"}</code>
+              <button type="button" className="btn" onClick={() => void chooseRoot()}>
+                选择
+              </button>
+              <button
+                type="button"
+                className="btn"
+                disabled={!root}
+                onClick={() => setAskClear("root")}
+              >
+                移除…
+              </button>
+            </div>
+          </Row>
+
           {root && (
             <div style={{ marginTop: 16 }}>
               <div className="row-hint" style={{ marginBottom: 8 }}>
-                拖动排序 · 点眼睛图标隐藏分类
+                拖动调整顺序，点击眼睛图标控制显示。
               </div>
 
               {/* 「全部」：固定在第一条，只能显示 / 隐藏 */}
@@ -232,7 +218,7 @@ export function LauncherPage({
               {categories.length === 0 ? (
                 <EmptyState
                   title="还没有分类"
-                  hint="在根目录里建一个文件夹。"
+                  hint="在分类目录中新建子文件夹即可。"
                 />
               ) : (
                 <SortableRows
@@ -263,7 +249,7 @@ export function LauncherPage({
         </Card>
       ) : tab === "sites" ? (
         <Card>
-          <Row label="启用网页窗口">
+          <Row label="启用内置网页">
             <Toggle
               checked={webOn}
               onChange={(value) => update({ launcher: { webEnabled: value } })}
@@ -274,7 +260,7 @@ export function LauncherPage({
               别让它们看起来还能调。 */}
           <fieldset className="fieldset" disabled={!webOn}>
             {!webOn && (
-              <p className="sub fieldset-note">启用网页窗口后，这些选项才会生效。</p>
+              <p className="sub fieldset-note">启用内置网页后，这些选项才会生效。</p>
             )}
           <Row label="网页窗口宽度" hint="占工作区宽度">
             <Slider
@@ -297,14 +283,14 @@ export function LauncherPage({
             />
           </Row>
 
-          <Row label="跟着呼出面板走">
+          <Row label="跟随快捷面板">
             <Toggle
               checked={config.launcher.siteFollowPanel ?? false}
               onChange={(value) => update({ launcher: { siteFollowPanel: value } })}
             />
           </Row>
 
-          <Row label="记住位置和大小" hint="关掉则每次按上面的宽高重新摆">
+          <Row label="记住位置和大小" hint="关闭后，按设定的宽度和高度打开。">
             <Toggle
               checked={config.launcher.siteRememberPosition ?? true}
               onChange={(value) => update({ launcher: { siteRememberPosition: value } })}
@@ -312,7 +298,7 @@ export function LauncherPage({
           </Row>
 
           {(config.launcher.siteFollowPanel ?? false) ? null : (
-            <Row label="固定在屏幕哪一侧">
+            <Row label="停靠位置">
               <Segmented
                 value={config.launcher.siteSide ?? "right"}
                 onChange={(value) => update({ launcher: { siteSide: value } })}
@@ -324,7 +310,7 @@ export function LauncherPage({
             </Row>
           )}
 
-          <Row label="收起后保留" hint="面板收起后网页还开多久，0 = 立刻关闭">
+          <Row label="收起后保留网页" hint="设为 0 秒，收起面板时立即关闭网页。">
             <Slider
               value={config.launcher.siteKeepAliveSecs ?? 90}
               min={0}
@@ -347,6 +333,7 @@ export function LauncherPage({
               <input
                 className="side-input"
                 style={{ width: 110 }}
+                aria-label={`网站 ${index + 1} 名称`}
                 value={entry.name}
                 placeholder="名称"
                 onChange={(event) =>
@@ -362,6 +349,7 @@ export function LauncherPage({
               <input
                 className="side-input"
                 style={{ flex: 1 }}
+                aria-label={`网站 ${index + 1} 地址`}
                 value={entry.url}
                 placeholder="https://chatgpt.com"
                 onChange={(event) =>
@@ -505,7 +493,7 @@ export function LauncherPage({
               </button>
             </div>
           </Row>
-          <Row label="发送后自动回车" hint="适合聊天框、搜索框；往邮件正文里发时别开">
+          <Row label="发送后自动回车" hint="输入文字后按一次回车。在聊天窗口中可能会直接发送消息。">
             <Toggle
               checked={config.notes.sendEnter}
               onChange={(value) => update({ notes: { sendEnter: value } })}
@@ -530,8 +518,9 @@ export function LauncherPage({
           {notesNote && <div className="row-hint">{notesNote}</div>}
           <ConfirmDialog
             open={selection !== null}
-            title="选择要删除的文件"
-            confirmLabel={chosen.length ? "删除选中的 " + chosen.length + " 项" : "关闭"}
+            title="选择要删除的便签"
+            confirmLabel={chosen.length ? "删除选中的 " + chosen.length + " 项" : "删除所选"}
+            confirmDisabled={!chosen.length || clearing}
             onCancel={() => setSelection(null)}
             onConfirm={() => chosen.length ? void clearNotes() : setSelection(null)}
           >
@@ -590,7 +579,7 @@ export function LauncherPage({
                 className="btn"
                 onClick={() => setAskClear("folders")}
               >
-                全部清空…
+                全部取消固定…
               </button>
             )}
           </div>
@@ -598,8 +587,9 @@ export function LauncherPage({
       )}
       <ConfirmDialog
         open={askClear !== null}
-        title={askClear === "root" ? "清空根目录？" : "清空全部固定文件夹？"}
-        confirmLabel="清空"
+        title={askClear === "root" ? "移除分类目录？" : "取消固定所有文件夹？"}
+        confirmLabel={askClear === "root" ? "移除目录" : "全部取消固定"}
+        danger={false}
         onCancel={() => setAskClear(null)}
         onConfirm={() => {
           const mode = askClear;
@@ -609,8 +599,8 @@ export function LauncherPage({
         }}
       >
         {askClear === "root"
-          ? "面板不再列出分类。文件夹本身不会被删除，重新选择根目录就能恢复。"
-          : "这些文件夹会从面板里移除，文件夹本身不会被删除，可以再添加回来。"}
+          ? "面板将移除这些分类并重置排序。磁盘上的文件和文件夹会保留。"
+          : "仅从面板移除这些入口，磁盘上的文件夹会保留。"}
       </ConfirmDialog>
     </div>
   );

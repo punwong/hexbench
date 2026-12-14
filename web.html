@@ -3,33 +3,8 @@
   <head>
     <meta charset="UTF-8" />
     <title>网页</title>
+    <link rel="stylesheet" href="/src/desktop-theme.css" />
     <style>
-      /* 和面板（launcher.html）同一套颜色变量，视觉上连成一片 */
-      :root {
-        --bg: #ffffff;
-        --sidebar: #f7f7f8;
-        --surface: #f7f7f8;
-        --surface-2: #efeff1;
-        --text: #0d0d0d;
-        --muted: #6b6b6b;
-        --line: rgba(0, 0, 0, 0.08);
-        --pick: rgba(0, 0, 0, 0.1);
-        --accent: #2f6fed;
-        color-scheme: light;
-      }
-
-      :root[data-theme="dark"] {
-        --bg: #0d0d0d;
-        --sidebar: #131313;
-        --surface: #191919;
-        --surface-2: #232323;
-        --text: #ececec;
-        --muted: #9b9b9b;
-        --line: rgba(255, 255, 255, 0.1);
-        --pick: rgba(255, 255, 255, 0.14);
-        color-scheme: dark;
-      }
-
       * { box-sizing: border-box; }
 
       /* 和面板一样：窗口透明，body 自己画 1px 发丝边框 + 8px 圆角 */
@@ -109,7 +84,7 @@
 
       .tab.active {
         border-color: var(--accent);
-        background: rgba(47, 111, 237, 0.1);
+        background: var(--pick);
       }
 
       .btn {
@@ -142,6 +117,11 @@
         font-size: 12px;
         color: var(--muted);
       }
+      .tab, #reload { width: 28px; height: 28px; }
+      .tab.active { color: var(--accent); border-color: var(--accent); background: var(--pick); }
+      .tab:hover, #reload:hover { color: var(--accent); background: var(--surface-2); }
+      #problem { color: var(--danger); }
+      #tabs[aria-busy="true"] .tab.active { border-style: dashed; }
     </style>
   </head>
   <body>
@@ -183,16 +163,26 @@
           tabs.replaceChildren(hint);
         }
 
+        tabs.addEventListener("wheel", function (event) {
+          if (!event.deltaY || tabs.scrollWidth <= tabs.clientWidth) return;
+          event.preventDefault();
+          tabs.scrollLeft += event.deltaY;
+        }, { passive: false });
+
         function render() {
           if (!sites.length) {
-            showHint("还没有添加网址（去设置里加）");
+            showHint("请在「快捷面板 → 内置网页」添加网址");
             return;
           }
+          var focusIndex = Array.prototype.indexOf.call(tabs.children, document.activeElement);
           tabs.replaceChildren();
           sites.forEach(function (site) {
             var button = document.createElement("button");
             button.className = "tab" + (site.url === activeUrl ? " active" : "");
+            button.dataset.url = site.url;
             button.title = site.name || site.url;
+            button.setAttribute("aria-label", button.title);
+            button.setAttribute("aria-pressed", String(site.url === activeUrl));
             if (icons[site.url]) {
               var img = document.createElement("img");
               img.src = icons[site.url];
@@ -208,6 +198,9 @@
             });
             tabs.appendChild(button);
           });
+          if (tabs.children[focusIndex]) tabs.children[focusIndex].focus({ preventScroll: true });
+          var current = tabs.querySelector(".active");
+          if (current) current.scrollIntoView({ block: "nearest", inline: "nearest" });
         }
 
         function select(site) {
@@ -215,6 +208,7 @@
           setError("");
           render();
           loadIcon(site.url);
+          tabs.setAttribute("aria-busy", "true");
           var ticket = ++revision;
           // Only the latest tab should navigate after slow WebView creation.
           navigation = navigation.then(function () {
@@ -227,6 +221,8 @@
             });
           }).catch(function (error) {
             if (ticket === revision) setError(String(error) + " · 点击刷新重试");
+          }).finally(function () {
+            if (ticket === revision) tabs.removeAttribute("aria-busy");
           });
         }
 
@@ -236,7 +232,14 @@
             .then(function (icon) {
               if (!icon) return;
               icons[url] = icon;
-              render();
+              // 图标可能在滚动或切换标签时返回，保留按钮与焦点。
+              tabs.querySelectorAll("button").forEach(function (tab) {
+                if (tab.dataset.url !== url) return;
+                var img = document.createElement("img");
+                img.src = icon;
+                img.alt = "";
+                tab.replaceChildren(img);
+              });
             })
             .catch(function () {});
         }
@@ -263,12 +266,13 @@
               select(first);
             } else {
               ++revision;
+              tabs.removeAttribute("aria-busy");
               activeUrl = "";
               setError("");
               render();
             }
           }).catch(function (error) {
-            if (request === listRequest) setError("读不到网址：" + String(error));
+            if (request === listRequest) setError("无法读取网站列表：" + String(error));
           });
         };
 

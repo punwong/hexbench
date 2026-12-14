@@ -11,7 +11,8 @@ import {
   MousePointer2,
   Rocket,
   Settings,
-  Sparkles,
+  KeyRound,
+  Search,
   AlertTriangle,
   ArrowUpCircle,
 } from "lucide-react";
@@ -45,16 +46,8 @@ import {
 import type { Patch } from "./pages";
 import { TitleBar } from "./components/TitleBar";
 
-type Page =
-  | "overview"
-  | "edge"
-  | "launcher"
-  | "desktop"
-  | "keyboard"
-  | "gestures"
-  | "hotkeys"
-  | "general"
-  | "about";
+import { Dialog } from "./components/ui";
+import { SettingsSearch, pages, launcherTabs, type Destination, type Page, type LauncherTab, type EdgeTab } from "./settings/navigation";
 
 /// Where the updater currently is: nothing, a version to grab, up to date,
 /// downloading, a package waiting for a restart, or a failure worth showing.
@@ -67,36 +60,35 @@ type UpdatePhase =
   | "ready"
   | "error";
 
-const TITLES: Record<Page, { title: string; subtitle: string }> = {
-  overview: { title: "概览", subtitle: "" },
-  edge: { title: "边缘桌面", subtitle: "触发位置、时序与防误触" },
-  launcher: { title: "快捷面板", subtitle: "找文件、搬文件、写便签" },
-  desktop: { title: "桌面格子", subtitle: "把文件夹钉在桌面上" },
-  keyboard: { title: "虚拟键盘", subtitle: "热键呼出的全尺寸软键盘" },
-  gestures: {
-    title: "手势",
-    subtitle: "在文件区按住右键滑动",
-  },
-  hotkeys: { title: "热键", subtitle: "" },
-  general: { title: "通用", subtitle: "启动、外观与配置" },
-  about: { title: "关于", subtitle: "更新、链接与反馈" },
+const subtitles: Partial<Record<Page, string>> = {
+  overview: "管理工具和快捷键",
+  edge: "将鼠标移到屏幕边缘，切换虚拟桌面",
+  launcher: "管理文件、网页和便签",
+  desktop: "在桌面上查看文件夹，按规则整理文件",
+  gestures: "在文件区按住鼠标右键，向左或向右滑动",
+  hotkeys: "在任意应用中使用的组合键",
 };
 
 export default function App() {
   const [page, setPage] = useState<Page>("overview");
   const mainRef = useRef<HTMLElement>(null);
-  const [launcherTab, setLauncherTab] = useState<
-    "items" | "folders" | "sites" | "notes"
-  >("items");
+  const [launcherTab, setLauncherTab] = useState<LauncherTab>("layout");
+  const [edgeTab, setEdgeTab] = useState<EdgeTab>("trigger");
+  const [searching, setSearching] = useState(false);
+  const [destination, setDestination] = useState<Destination | null>(null);
+  const goTo = (item: Destination) => {
+    setSearching(false);
+    if (item.page === "launcher") setLauncherTab(item.tab);
+    if (item.page === "edge") setEdgeTab(item.tab);
+    setPage(item.page);
+    setDestination({ ...item });
+  };
   const applyNavigate = useCallback((payload: { page: string; tab: string | null } | null) => {
     const target = payload?.page ?? "overview";
-    const tab = payload?.tab ?? null;
-    if (
-      target === "launcher" &&
-      (tab === "items" || tab === "folders" || tab === "sites" || tab === "notes")
-    ) {
-      setLauncherTab(tab as "items" | "folders" | "sites" | "notes");
-    }
+    const tab = launcherTabs.find(x => x.value === payload?.tab);
+    if (target === "launcher" && tab) setLauncherTab(tab.value);
+    if (!Object.hasOwn(pages, target)) return;
+    setSearching(false);
     setPage(target as Page);
   }, []);
 
@@ -106,6 +98,42 @@ export default function App() {
     const main = mainRef.current;
     if (main) main.scrollTop = 0;
   }, [page]);
+
+  useEffect(() => {
+    if (!destination) return;
+    const frame = requestAnimationFrame(() => {
+      const main = mainRef.current;
+      if (!main) return;
+      const match = Array.from(main.querySelectorAll<HTMLElement>("[data-setting]"))
+        .find(el => el.dataset.setting === (destination.target ?? destination.title));
+      if (match) {
+        const details = match.closest("details");
+        if (details) details.open = true;
+        match.tabIndex = -1;
+        match.focus({ preventScroll: true });
+        match.scrollIntoView({ block: "center" });
+        if (!window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+          match.animate([{ backgroundColor: "var(--highlight)" }, { backgroundColor: "transparent" }], 1500);
+        }
+      } else {
+        main.scrollTop = 0;
+        main.querySelector<HTMLElement>("h1")?.focus({ preventScroll: true });
+      }
+      setDestination(null);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [destination]);
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (!configRef.current?.ui.onboarded || event.defaultPrevented || event.isComposing || !event.ctrlKey || event.shiftKey || event.altKey
+          || event.key.toLowerCase() !== "k" || document.querySelector("dialog[open], [data-recording]")) return;
+      event.preventDefault();
+      setSearching(true);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
 
   // 面板里点「去设置」：切到指定页面（可带 tab）。
   useEffect(() => {
@@ -309,7 +337,7 @@ export default function App() {
           setConfig(next.config);
         }
       } catch (reason) {
-        if (alive) setError(String(reason));
+        if (alive) setError(`读取设置失败：${String(reason)}`);
       }
       // The layout diagram polls the cursor on its own; this only refreshes
       // config/stats, so it can be slow.
@@ -409,7 +437,7 @@ export default function App() {
           }
         } catch (reason) {
           saveFailed.current = true;
-          setError(String(reason));
+          setError(`保存失败：${String(reason)}`);
           setSaveState("idle");
           configDirty.current = true;
         } finally {
@@ -443,7 +471,7 @@ export default function App() {
   }, [config?.ui.theme]);
 
   // 引导里选哪个工具就进哪一页，进去就能直接配置。
-  const finishOnboarding = (target: "launcher" | "edge" | "desktop") => {
+  const finishOnboarding = (target: Tool) => {
     update({ ui: { onboarded: true } });
     setPage(target);
   };
@@ -484,27 +512,30 @@ export default function App() {
     <div className="app">
       <TitleBar />
       <div className="shell">
-      <aside className="sidebar">
+      <aside className="sidebar" aria-label="设置导航">
+        <button className="search-trigger" type="button" aria-keyshortcuts="Control+k" onClick={() => setSearching(true)}>
+          <Search size={15}/><span>搜索设置</span><kbd>Ctrl K</kbd>
+        </button>
         <div className="nav-group">
-          <NavItem page="overview" current={page} onClick={setPage} icon={<Gauge size={16} />} label="概览" />
+          <NavItem page="overview" current={page} onClick={setPage} icon={<Gauge size={16} />} label={pages.overview} />
         </div>
 
         <div className="nav-group">
           <div className="nav-label">工具</div>
           {/* 工具关掉了也留着入口：设置里才能把它再打开。 */}
-          <NavItem page="launcher" current={page} onClick={setPage} icon={<Rocket size={16} />} label="快捷面板" />
-          <NavItem page="edge" current={page} onClick={setPage} icon={<Crosshair size={16} />} label="边缘桌面" />
-          <NavItem page="desktop" current={page} onClick={setPage} icon={<LayoutGrid size={16} />} label="桌面格子" />
-          <NavItem page="keyboard" current={page} onClick={setPage} icon={<Keyboard size={16} />} label="虚拟键盘" />
+          <NavItem page="launcher" current={page} onClick={setPage} icon={<Rocket size={16} />} label={pages.launcher} />
+          <NavItem page="edge" current={page} onClick={setPage} icon={<Crosshair size={16} />} label={pages.edge} />
+          <NavItem page="desktop" current={page} onClick={setPage} icon={<LayoutGrid size={16} />} label={pages.desktop} />
+          <NavItem page="keyboard" current={page} onClick={setPage} icon={<Keyboard size={16} />} label={pages.keyboard} />
         </div>
 
         <div className="nav-group">
-          <div className="nav-label">应用</div>
-          <NavItem page="hotkeys" current={page} onClick={setPage} icon={<Keyboard size={16} />} label="热键" />
+          <div className="nav-label">偏好设置</div>
+          <NavItem page="hotkeys" current={page} onClick={setPage} icon={<KeyRound size={16} />} label={pages.hotkeys} />
           {/* 快捷面板和桌面格子共用一份手势设置，所以不算某一个工具的，跟热键一起放在这里。 */}
-          <NavItem page="gestures" current={page} onClick={setPage} icon={<MousePointer2 size={16} />} label="手势" />
-          <NavItem page="general" current={page} onClick={setPage} icon={<Settings size={16} />} label="通用" />
-          <NavItem page="about" current={page} onClick={setPage} icon={<Info size={16} />} label="关于" />
+          <NavItem page="gestures" current={page} onClick={setPage} icon={<MousePointer2 size={16} />} label={pages.gestures} />
+          <NavItem page="general" current={page} onClick={setPage} icon={<Settings size={16} />} label={pages.general} />
+          <NavItem page="about" current={page} onClick={setPage} icon={<Info size={16} />} label={pages.about} />
         </div>
 
         <div className="sidebar-bottom">
@@ -520,7 +551,7 @@ export default function App() {
                   onClick={() => void runInstall()}
                 >
                   <ArrowUpCircle size={13} strokeWidth={2.2} />
-                  更新
+                  更新并重启
                 </button>
                 <button
                   type="button"
@@ -547,16 +578,16 @@ export default function App() {
           </div>
         )}
 
-        <div className="sidebar-foot">v{snap?.version ?? "0.1.0"} · MIT</div>
+        <div className="sidebar-foot">{snap ? `HexBench  ${snap.version}` : "HexBench"}</div>
         </div>
       </aside>
 
       <main className="main" ref={mainRef}>
         <header className="page-head">
           <div>
-            <h1>{TITLES[page].title}</h1>
-            {TITLES[page].subtitle && (
-              <div className="sub">{TITLES[page].subtitle}</div>
+            <h1 tabIndex={-1}>{pages[page]}</h1>
+            {subtitles[page] && (
+              <div className="sub">{subtitles[page]}</div>
             )}
           </div>
           <div className="page-head-side">
@@ -566,7 +597,7 @@ export default function App() {
               </span>
             )}
             {page === "overview" ? (
-              <div className="status" title="三个工具当前的启用情况">
+              <div className="status" title="工具启用情况">
                 <i className={`dot ${enabledTools === 4 ? "ok" : ""}`} />
                 {enabledTools} / 4 个工具已启用
               </div>
@@ -580,14 +611,16 @@ export default function App() {
         </header>
 
         <div className="page" key={page}>
-        {error && <div className="error">保存失败：{error}</div>}
+        {error && <div className="error" role="alert">{error}</div>}
 
         {!snap || !config ? (
           <div className="card">正在读取状态…</div>
         ) : page === "overview" ? (
-          <Overview snap={snap} config={config} update={update} onOpen={setPage} />
+          <Overview snap={snap} config={config} update={update} onOpen={setPage} onPick={goTo} />
         ) : page === "edge" ? (
           <EdgePage
+            tab={edgeTab}
+            setTab={setEdgeTab}
             config={config}
             update={update}
             monitors={snap.monitors}
@@ -643,6 +676,7 @@ export default function App() {
       </main>
       </div>
 
+      {searching && !showOnboarding && <SettingsSearch onCancel={() => setSearching(false)} onPick={goTo} />}
       {showOnboarding && (
         <Onboarding
           hotkey={config?.hotkeys.launcher ?? ""}
@@ -670,6 +704,7 @@ function NavItem({
   return (
     <button
       type="button"
+      aria-current={page === current ? "page" : undefined}
       className={`nav-item ${page === current ? "active" : ""}`}
       onClick={() => onClick(page)}
     >
@@ -679,9 +714,10 @@ function NavItem({
   );
 }
 
-/** 首次引导：三个工具各给一条入口，而不是只讲边缘切换。 */
+/** 首次引导：四个工具各给一条入口，而不是只讲边缘切换。 */
+type Tool = "launcher" | "edge" | "desktop" | "keyboard";
 const ONBOARD_TOOLS: Array<{
-  target: "launcher" | "edge" | "desktop";
+  target: Tool;
   icon: ReactNode;
   name: string;
   hint: string;
@@ -691,21 +727,28 @@ const ONBOARD_TOOLS: Array<{
     target: "launcher",
     icon: <Rocket size={18} />,
     name: "快捷面板",
-    hint: "一键呼出：找文件、搬文件、写便签",
+    hint: "用快捷键打开文件、网页和便签",
     action: "设置",
   },
   {
     target: "edge",
     icon: <Crosshair size={18} />,
-    name: "边缘桌面",
-    hint: "鼠标贴到屏幕最外侧边缘，切换虚拟桌面",
+    name: "边缘切换",
+    hint: "将鼠标移到屏幕边缘，切换虚拟桌面",
     action: "设置",
   },
   {
     target: "desktop",
     icon: <LayoutGrid size={18} />,
     name: "桌面格子",
-    hint: "把常用文件夹钉在桌面上，拖进去就算整理好",
+    hint: "把文件夹固定在桌面，按规则整理文件",
+    action: "设置",
+  },
+  {
+    target: "keyboard",
+    icon: <Keyboard size={18} />,
+    name: "虚拟键盘",
+    hint: "点击屏幕键盘输入文字，或录制常用组合键",
     action: "设置",
   },
 ];
@@ -716,18 +759,13 @@ function Onboarding({
   onSkip,
 }: {
   hotkey: string;
-  onPick: (target: "launcher" | "edge" | "desktop") => void;
+  onPick: (target: Tool) => void;
   onSkip: () => void;
 }) {
   return (
-    <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="首次使用引导">
-      <div className="modal onboarding">
-        <div className="big-icon">
-          <Sparkles size={20} />
-        </div>
-        <h2>三个工具，各管一段</h2>
-        <p>三个可以同时用，之后随时能在概览里开关。</p>
-
+    <Dialog title="欢迎使用 HexBench" className="onboarding" onCancel={onSkip}>
+        <h2>欢迎使用 HexBench</h2>
+        <p>选择一个工具开始设置，或先查看概览。所有工具都可以单独开关。</p>
         <div className="onboard-list">
           {ONBOARD_TOOLS.map((tool) => (
             <button
@@ -751,10 +789,9 @@ function Onboarding({
 
         <div className="modal-actions">
           <button type="button" className="btn" onClick={onSkip}>
-            跳过
+            查看概览
           </button>
         </div>
-      </div>
-    </div>
+    </Dialog>
   );
 }

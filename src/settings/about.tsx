@@ -42,16 +42,16 @@ function UpdateCard({
       ? "检查中…"
       : state.phase === "current"
         ? state.error
-          ? "检查失败，请检查网络后重试"
+          ? "暂时无法检查更新，请稍后重试"
           : "已是最新版本"
         : state.phase === "available"
           ? `发现新版本 ${state.version}`
           : state.phase === "downloading"
             ? `下载中 ${state.progress ?? 0}%`
             : state.phase === "ready"
-              ? `已下载 ${state.version}，点「更新并重启」安装`
+              ? `${state.version} 已下载，点击「更新并重启」安装`
               : state.phase === "error"
-                ? "更新失败，请检查网络后重试"
+                ? "更新未完成，请重新检查更新"
                 : "";
   const showNotes =
     (state.phase === "available" || state.phase === "ready") && state.notes.trim() !== "";
@@ -73,6 +73,10 @@ function UpdateCard({
           </span>
         </Row>
       )}
+      {state.error && <details className="adv-details">
+        <summary>查看错误详情</summary>
+        <div className="selectable row-error">{state.error}</div>
+      </details>}
       <div className="update-actions">
         <button type="button" className="btn" disabled={busy} onClick={onCheck}>
           检查更新
@@ -89,7 +93,7 @@ function UpdateCard({
         )}
       </div>
       {state.phase === "downloading" && (
-        <div className="update-bar">
+        <div className="update-bar" role="progressbar" aria-label="下载更新" aria-valuenow={state.progress ?? undefined}>
           <i style={{ width: `${state.progress ?? 0}%` }} />
         </div>
       )}
@@ -116,7 +120,7 @@ const GUARD_LABEL: Record<string, string> = {
   button: "按着鼠标键",
 
   taskbar: "光标在任务栏上",
-  blacklist: "前景应用在黑名单",
+  blacklist: "当前应用已排除",
   paused: "已暂停",
   disabled: "总开关关闭",
 };
@@ -194,7 +198,7 @@ export function AboutPage({
 
       <Card title="反馈">
         <div className="sub" style={{ marginBottom: 4 }}>
-          遇到问题时，附上诊断信息能更快定位。
+          反馈问题时可附上诊断信息。发送前请检查内容。
         </div>
         <details className="adv-details">
           <summary>诊断信息</summary>

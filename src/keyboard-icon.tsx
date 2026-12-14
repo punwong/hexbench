@@ -37,6 +37,7 @@ function Icon() {
 
   return (
     <div
+      title="点击切换虚拟键盘，拖动调整位置"
       className={`kb-icon${dark ? " kb-icon-dark" : ""}`}
       onPointerDown={(event) => {
         if (event.button !== 0) return;
@@ -50,7 +51,7 @@ function Icon() {
           .catch(() => undefined);
       }}
     >
-      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <svg width="23" height="23" viewBox="0 0 24 24" fill="none" aria-hidden="true">
         <rect x="2" y="6" width="20" height="12" rx="2.5" stroke="currentColor" strokeWidth="1.6" />
         <path
           d="M6 10h.01M9 10h.01M12 10h.01M15 10h.01M18 10h.01M6 13h.01M9 13h.01M12 13h.01M15 13h.01M18 13h.01M8 16h8"

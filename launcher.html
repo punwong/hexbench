@@ -3,44 +3,8 @@
   <head>
     <meta charset="UTF-8" />
     <title>快速呼出</title>
+    <link rel="stylesheet" href="/src/desktop-theme.css" />
     <style>
-      /* 颜色和主设置窗口保持同一套：侧边栏浅灰、内容白底、1px 发丝边框 */
-      :root {
-        --bg: #ffffff;
-        --sidebar: #f7f7f8;
-        --surface: #f7f7f8;
-        --surface-2: #efeff1;
-        --text: #0d0d0d;
-        --muted: #6b6b6b;
-        --line: rgba(0, 0, 0, 0.08);
-        --pick: rgba(0, 0, 0, 0.1);
-        --marquee-line: rgba(0, 0, 0, 0.3);
-        --marquee-fill: rgba(0, 0, 0, 0.05);
-        --gesture-line: rgba(13, 13, 13, 0.45);
-        --gesture-glow: rgba(13, 13, 13, 0.1);
-        --ease: cubic-bezier(0.2, 0, 0, 1);
-        /* 滑块、列表这类「有惯性」的移动：起手快、收尾软，不弹过头。 */
-        --glide: cubic-bezier(0.25, 0.9, 0.3, 1);
-        /* 滚动条、输入框这类系统画的东西也跟着深浅走。 */
-        color-scheme: light;
-      }
-
-      :root[data-theme="dark"] {
-        --bg: #0d0d0d;
-        --sidebar: #131313;
-        --surface: #191919;
-        --surface-2: #232323;
-        --text: #ececec;
-        --muted: #9b9b9b;
-        --line: rgba(255, 255, 255, 0.1);
-        --pick: rgba(255, 255, 255, 0.14);
-        --marquee-line: rgba(255, 255, 255, 0.35);
-        --marquee-fill: rgba(255, 255, 255, 0.07);
-        --gesture-line: rgba(255, 255, 255, 0.62);
-        --gesture-glow: rgba(255, 255, 255, 0.14);
-        color-scheme: dark;
-      }
-
       html,
       body {
         margin: 0;
@@ -238,8 +202,8 @@
       /* 搜索框挪到工具条最右侧，做成一个小输入框 */
       .search {
         flex: 0 0 auto;
-        width: 210px;
-        height: 26px;
+        width: clamp(132px, 25vw, 260px);
+        height: 29px;
         display: flex;
         align-items: center;
         gap: 7px;
@@ -1249,9 +1213,9 @@
   .side-ok {
     flex: 0 0 auto;
     width: 28px;
-    border: 1px solid var(--accent, #2f6fed);
+    border: 1px solid var(--accent);
     border-radius: 7px;
-    background: var(--accent, #2f6fed);
+    background: var(--accent);
     color: #fff;
     cursor: pointer;
   }
@@ -1260,7 +1224,7 @@
     width: 100%;
     box-sizing: border-box;
     padding: 6px 8px;
-    border: 1px solid var(--accent, #2f6fed);
+    border: 1px solid var(--accent);
     border-radius: 7px;
     background: var(--surface, #fff);
     color: inherit;
@@ -1304,8 +1268,8 @@
   }
 
   .site-tab.active {
-    border-color: var(--accent, #2f6fed);
-    box-shadow: 0 0 0 2px rgba(47, 111, 237, 0.15);
+    border-color: var(--accent);
+    box-shadow: 0 0 0 2px var(--pick);
   }
       /* 右侧网页区：和文件区并排，多出来的一栏 */
       .web-col {
@@ -1357,8 +1321,8 @@
       .web-tab:hover { background: var(--pick); }
 
       .web-tab.active {
-        border-color: #2f6fed;
-        background: rgba(47, 111, 237, 0.1);
+        border-color: var(--accent);
+        background: var(--pick);
       }
 
       /* 小控件统一给一点过渡：悬停、按下不再是「瞬间换色」，而是 120ms。
@@ -1387,7 +1351,47 @@
           transition-duration: 1ms !important;
         }
       }
-</style>
+
+      .palette { border-color: color-mix(in srgb, var(--text) 24%, transparent); }
+      .side-hl { background: var(--pick); border-radius: 7px; }
+      .side-item.active, .side-item.active .count { color: var(--accent); }
+      .side-item.active::before {
+        content: ""; position: absolute; left: 0; width: 3px; height: 15px;
+        border-radius: 2px; background: var(--accent);
+      }
+      .search { background: var(--surface); box-shadow: inset 0 0 0 1px var(--line); }
+      .search:focus-within { box-shadow: inset 0 0 0 1.5px var(--accent); }
+      .search input { font-size: 13px; }
+      .search-clear {
+        display: grid; place-items: center; padding: 1px; border: 0;
+        border-radius: 4px; background: transparent; cursor: pointer;
+      }
+      .search-clear:hover { background: var(--pick); }
+      .toolbar .tool-btn { min-height: 28px; }
+      .sort-menu, .ctx-menu { background: var(--bg); border-color: var(--line); }
+      .sort-item:hover, .ctx-menu button:hover { background: var(--pick); color: var(--accent); }
+      .row:is(.picked,.active), .tile:is(.picked,.active) { border-radius: 6px; }
+      .row.picked, .tile.picked { box-shadow: inset 0 0 0 1px color-mix(in srgb,var(--accent) 28%, transparent); }
+      .palette .drop-hover { background: var(--pick); box-shadow: inset 0 0 0 2px var(--accent); }
+      .note-card:hover { border-color: var(--accent); }
+      .note-card.drop-hover { border-color: var(--accent); }
+      .note-actions button:hover:not(.danger) { background: var(--pick); color: var(--accent); }
+      .notes-new, .notes-new:hover, .empty-action, .side-ok {
+        color: var(--on-accent); background: var(--accent); border-color: var(--accent);
+      }
+      .note-body, .note-preview { line-height: 1.65; }
+      .foot { font-variant-numeric: tabular-nums; }
+      .foot > span:first-child { overflow: hidden; text-overflow: ellipsis; max-width: 28%; }
+      .foot .picked-count { color: var(--accent); font-weight: 600; }
+      .toast { overflow-wrap: anywhere; }
+      @media (max-width: 720px) {
+        .toolbar { padding-inline: 8px; gap: 2px; }
+        .search { width: clamp(92px, 22vw, 155px); }
+        .notes-hint, .foot .foot-hint, .foot > .hint-divider { display: none; }
+        .foot-keys { margin-left: auto; }
+        .sidebar { width: 128px; flex-basis: 128px; }
+      }
+    </style>
   </head>
   <body>
     <div id="root"></div>

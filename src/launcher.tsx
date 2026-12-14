@@ -27,6 +27,7 @@ import {
   Pin,
   Redo2,
   Search,
+  X,
   Undo2,
 } from "lucide-react";
 import {
@@ -416,7 +417,7 @@ function Launcher() {
     }
     // 分类的列表在这里重读了一遍；钉住的文件夹（以及预读过的其它目录）不在
     // 分类里，上面没碰它们。文件被移动 / 粘贴 / 新建之后，缓存里的旧列表
-    // 不能再拿去画界面了——目标目录里明明已经有文件，面板却显示「这里是空的」。
+    // 不能再拿去画界面了——目标目录里明明已经有文件，面板却显示「文件夹为空」。
     // 丢掉这些条目，让读取重新来一遍；纯呼出时保留，首屏才不用等。
     setAllCache(dropStale ? () => loaded : (previous) => ({ ...previous, ...loaded }));
     return listing;
@@ -1466,7 +1467,7 @@ function Launcher() {
             ...current,
             notesPinned: [...current.notesPinned, note.id],
           }));
-          showToast("已钉到桌面：可以拖动、随时编辑");
+          showToast("便签已钉到桌面");
         })
         .catch((error) => showToast(String(error)));
     },
@@ -2404,7 +2405,7 @@ function Launcher() {
                 type="button"
                 className="tool-btn notes-new"
                 onClick={newNote}
-                title="新建一条便签"
+                title="新建便签"
               >
                 ＋ 新建
               </button>
@@ -2417,7 +2418,7 @@ function Launcher() {
                 打开文件夹
               </button>
               <div className="crumbs">
-                <span className="notes-hint">拖图片到空白处新建，拖到卡片上追加</span>
+                <span className="notes-hint">拖到空白处新建，拖到便签上追加</span>
               </div>
             </>
           ) : (
@@ -2533,10 +2534,22 @@ function Launcher() {
                 inputEditingRef.current = true;
               }}
               onKeyDown={onInputKeyDown}
-              placeholder="搜索文件、文件夹、便签…"
+              aria-label={scope.kind === "notes" ? "搜索便签" : "搜索分类与当前文件夹"}
+              placeholder={scope.kind === "notes" ? "搜索便签…" : "搜索文件和文件夹…"}
               spellCheck={false}
               autoComplete="off"
             />
+            {query && (
+              <button type="button" className="search-clear" title="清除搜索" aria-label="清除搜索"
+                onMouseDown={event => event.preventDefault()}
+                onClick={() => {
+                  setQuery("");
+                  inputEditingRef.current = true;
+                  inputRef.current?.focus();
+                }}>
+                <X size={14}/>
+              </button>
+            )}
           </div>
         </div>
         {/* 列表视图的列名：和格子那边一样，点一下按这一列排序。 */}
@@ -2624,14 +2637,14 @@ function Launcher() {
             <div className="empty">
               {!hasRoot && scope.kind === "all" ? (
                 <>
-                  <strong>还没有选分类的根目录</strong>
-                  选一个文件夹，它的每个子文件夹就会变成左边的分类
+                  <strong>设置分类目录</strong>
+                  选择一个文件夹，其子文件夹会显示在左侧。
                   <button
                     type="button"
                     className="empty-action"
                     onClick={() => void openSettings("items")}
                   >
-                    去设置里选文件夹
+                    选择分类目录
                   </button>
                 </>
               ) : searched ? (
@@ -2643,8 +2656,8 @@ function Launcher() {
                 <strong>正在读取文件夹…</strong>
               ) : (
                 <>
-                  <strong>这里是空的</strong>
-                  往这个文件夹里放点东西
+                  <strong>文件夹为空</strong>
+                  拖入文件即可移动，按住 Ctrl 拖入可复制。
                   {scope.kind === "folder" && path && (
                     <button
                       type="button"
@@ -2872,9 +2885,9 @@ function Launcher() {
                 ) : (
                   <>
                     <strong>还没有便签</strong>
-                    写一条，或者把图片拖进来
+                    新建便签，或从资源管理器拖入图片。
                     <button type="button" className="empty-action" onClick={newNote}>
-                      新建一条便签
+                      新建便签
                     </button>
                   </>
                 )}
@@ -2930,8 +2943,8 @@ function Launcher() {
                       onClick={() => togglePin(note)}
                       title={
                         root.notesPinned.includes(note.id)
-                          ? "取消钉住（收回桌上的便签）"
-                          : "钉在桌面上，随时查看 / 编辑"
+                          ? "取消钉住，保留便签内容"
+                          : "钉到桌面"
                       }
                     >
                       <Pin size={13} strokeWidth={2.2} />
@@ -2947,14 +2960,14 @@ function Launcher() {
                     <button
                       type="button"
                       onClick={() => copyNoteText(note)}
-                      title="把便签里的文字复制到剪贴板（发送没反应时用它，手动粘贴）"
+                      title="复制便签文字"
                     >
                       复制
                     </button>
                     {note.images.length > 0 && (
                       <button
                         type="button"
-                        title="把图片作为文件放进剪贴板"
+                        title="复制图片文件"
                         onClick={() => copyNoteImages(note)}
                       >
                         复制图片
@@ -3040,7 +3053,7 @@ function Launcher() {
                 <button
                   type="button"
                   className="note-close"
-                  title="关闭（自动保存，不会丢）"
+                  title="关闭并保存"
                   // Tab 从标题直接到正文，别停在关闭按钮上；关掉用 Esc 或点。
                   tabIndex={-1}
                   onClick={closeDraft}
@@ -3051,7 +3064,7 @@ function Launcher() {
               <textarea
                 className="note-body"
                 value={noteBody.value}
-                placeholder="写点什么…支持 Markdown。发送时只发送文字，图片会被去掉。"
+                placeholder="写下内容，支持 Markdown 和拖入图片。发送时仅发送文字。"
                 spellCheck={false}
                 // Esc 交给外面的编辑器处理（关掉正在写的便签）：这里再拦一次，
                 // 光标在正文里时 Esc 就成了哑键。
@@ -3110,25 +3123,27 @@ function Launcher() {
           </div>
         )}
 
-        {toast && <div className="toast">{toast}</div>}
+        {toast && <div role="status" className="toast">{toast}</div>}
 
         {/* 右键手势的轨迹层：fixed 铺满窗口，永远不吃鼠标事件。 */}
         {gesture.layer}
 
         <div className="foot">
           {/* 一搜索就跨所有分类找，这里跟着说清楚范围。 */}
-          <span>{scope.kind === "notes" ? "便签" : searched ? "全部" : baseLabel}</span>
+          <span>{scope.kind === "notes" ? "便签" : searched ? "搜索结果" : baseLabel}</span>
           <span>·</span>
           <span>{scope.kind === "notes" ? `${shownNotes.length} 条` : `${shown.length} 项`}</span>
-          <span>·</span>
+          {scope.kind !== "notes" && picked.size > 0 && <span className="picked-count">已选 {picked.size} 项</span>}
+          <span className="hint-divider">·</span>
           <span className="foot-hint">
-            {scope.kind === "notes"
-              ? "点击卡片编辑 · 拖图片到空白处新建 · 到卡片上追加"
-              : "双击打开 · 拖动拖出 · 空白处或 Alt+拖动框选 · Alt+滚轮缩放"}
+            {scope.kind === "notes" ? "点击卡片编辑 · 拖入图片添加附件"
+              : searched ? "在所有分类和当前文件夹中搜索"
+              : picked.size ? "拖动以移动 · 按住 Ctrl 拖动以复制"
+              : "双击打开 · Alt + 拖动框选 · Alt + 滚轮缩放"}
           </span>
           <span>·</span>
           <span className="foot-keys">
-            <kbd>Esc</kbd> 关闭
+            <kbd>Esc</kbd> {picked.size ? "取消选择" : query ? "清除搜索" : "收起"}
             {canUp && (
               <>
                 {" · "}

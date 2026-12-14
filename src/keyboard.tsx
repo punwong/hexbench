@@ -222,6 +222,8 @@ function Key({
     <button
       type="button"
       className={`kb-key${state === "pending" ? " kb-key-armed" : ""}${state === "locked" ? " kb-key-armed kb-key-locked" : ""}${def.modifier ? " kb-key-mod" : ""}`}
+      aria-pressed={def.modifier ? state !== "off" : undefined}
+      title={def.modifier ? (state === "locked" ? "已锁定，点击释放" : state === "pending" ? "下一键生效，再点一次锁定" : "点击启用，连点两次锁定") : undefined}
       style={{ flexGrow: def.units ?? 1 }}
       onPointerDown={(event) => {
         if (event.button !== 0) return;
@@ -451,6 +453,9 @@ function Keyboard() {
           <button
             type="button"
             className={`kb-rec${recording ? " kb-rec-on" : ""}`}
+            aria-pressed={recording}
+            title={recording ? "停止录制" : "录制组合键"}
+            aria-label={recording ? "停止录制" : "录制组合键"}
             onClick={recording ? stopRecord : startRecord}
           >
             {recording ? (
@@ -461,7 +466,7 @@ function Keyboard() {
           </button>
           {(recording || recorded.length > 0) && (
             <span className="kb-recorded">
-              {recorded.length ? macroLabel(recorded) : "正在录制：点键盘上的按键"}
+              {recorded.length ? macroLabel(recorded) : "录制中 · 点击下方按键"}
             </span>
           )}
           {recorded.length > 0 && (

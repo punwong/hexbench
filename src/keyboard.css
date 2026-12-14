@@ -2,22 +2,22 @@
 
 :root {
   --kb-bg: #ffffff;
-  --kb-key: #f2f2f4;
-  --kb-key-hot: #e6e6ea;
-  --kb-text: #0d0d0d;
-  --kb-muted: #6b6b6b;
-  --kb-accent: #0d0d0d;
+  --kb-key: #edf1f3;
+  --kb-key-hot: #d7ebe7;
+  --kb-text: #18252c;
+  --kb-muted: #52626b;
+  --kb-accent: #006d66;
   --kb-accent-text: #ffffff;
 }
 
 .kb-dark {
-  --kb-bg: #1c1c1e;
-  --kb-key: #2c2c2e;
-  --kb-key-hot: #3a3a3c;
-  --kb-text: #f2f2f7;
-  --kb-muted: #9a9a9f;
-  --kb-accent: #f2f2f7;
-  --kb-accent-text: #1c1c1e;
+  --kb-bg: #171d22;
+  --kb-key: #29323a;
+  --kb-key-hot: #364843;
+  --kb-text: #edf3f6;
+  --kb-muted: #b4c2ca;
+  --kb-accent: #72d9c8;
+  --kb-accent-text: #171d22;
 }
 
 * {
@@ -335,3 +335,13 @@ body {
   min-width: 26px;
   height: 24px;
 }
+
+.kb-key:not(.kb-key-blank,.kb-key-armed) {
+  box-shadow: inset 0 -2px 0 color-mix(in srgb,var(--kb-text) 10%,transparent);
+}
+.kb-key:active:not(.kb-key-blank) { box-shadow: inset 0 0 0 2px var(--kb-accent); }
+.kb-key-mod:not(.kb-key-armed) { background: color-mix(in srgb,var(--kb-text) 7%,var(--kb-key)); }
+.kb-key-mod:hover:not(.kb-key-armed) { background: var(--kb-key-hot); }
+.kb-key-locked { text-decoration: underline; text-underline-offset: 4px; }
+.kb-recorded { font-variant-numeric: tabular-nums; }
+@media (prefers-reduced-motion: reduce) { * { transition-duration: 1ms !important; } }

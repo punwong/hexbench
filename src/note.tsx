@@ -380,7 +380,7 @@ function NoteApp() {
       <div className="note">
         <div className="bar" onPointerDown={barPointerDown}>
           <span className="dot" />
-          <span className="bar-title">便签打不开</span>
+          <span className="bar-title">无法打开便签</span>
         </div>
         <div className="empty">
           <span>{error}</span>
@@ -416,7 +416,7 @@ function NoteApp() {
         </span>
         {!rolled && (
           <>
-            <span className={`status${status === "error" ? " error" : ""}`}>
+            <span role="status" className={`status ${status}`}>
               {status === "saving" ? "保存中…" : status === "error" ? "保存失败" : "已保存"}
             </span>
             <button
@@ -473,7 +473,7 @@ function NoteApp() {
         <button
           type="button"
           className="tool close"
-          title="关闭便签（内容留在便签列表里）"
+          title="取消钉住并保存便签"
           aria-label="关闭便签"
           onClick={() => void unpin(label)}
         >
@@ -492,7 +492,7 @@ function NoteApp() {
       {rolled ? null : mode === "edit" ? (
         <div className="editor">
           <input
-            className="title-input"
+            className="title-input" aria-label="便签标题"
             value={title}
             placeholder="标题"
             spellCheck={false}
@@ -508,9 +508,9 @@ function NoteApp() {
           />
           <textarea
             ref={bodyInputRef}
-            className="body-input"
+            className="body-input" aria-label="便签正文"
             value={bodyText}
-            placeholder="写点什么…支持 Markdown，拖图片进便签会自动插图。"
+            placeholder="写下内容，或拖入图片。支持 Markdown。"
             spellCheck={false}
             autoFocus={!!bodyText.trim()}
             onChange={(event) => history.set(event.target.value)}
@@ -542,7 +542,7 @@ function NoteApp() {
       ) : (
         <div className="empty">
           <strong>这条便签还是空的</strong>
-          写点什么，自动保存
+          输入内容后自动保存
           <button type="button" onClick={enterEdit}>
             开始编辑
           </button>

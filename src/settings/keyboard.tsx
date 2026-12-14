@@ -11,10 +11,10 @@ const HOTKEY_GROUPS: Array<{
 }> = [
   {
     tool: "快捷面板",
-    rows: [{ key: "launcher", label: "呼出面板" }],
+    rows: [{ key: "launcher", label: "打开或收起面板" }],
   },
   {
-    tool: "边缘桌面",
+    tool: "边缘切换",
     rows: [{ key: "pause", label: "暂停 / 继续" }],
   },
 ];
@@ -61,11 +61,11 @@ function HotkeyCapture({ onCapture }: { onCapture: (combo: string) => void }) {
       type="button"
       className="btn"
       onClick={() => setListening(true)}
-      // 点别处就去听别的控件了，别一直挂着「按下组合键…」。
+      // 点别处就去听别的控件了，别一直挂着「请按键 · Esc 取消」。
       onBlur={() => setListening(false)}
-      aria-label="设置热键"
+      aria-label="设置快捷键"
     >
-      {listening ? "按下组合键…" : "设置热键"}
+      {listening ? "请按键 · Esc 取消" : "设置快捷键"}
     </button>
   );
 }
@@ -109,25 +109,25 @@ export function KeyboardPage({
     return () => window.removeEventListener("keydown", onKey, true);
   }, [recordingId, update]);
   return (
-    <div className="stack">
+    <div className="stack" data-recording={recordingId ?? undefined}>
       <Card
         title="虚拟键盘"
         action={
           <button type="button" className="btn" onClick={() => void keyboardToggle()}>
-            试一下
+            切换键盘
           </button>
         }
       >
         <Row
           label="启用虚拟键盘"
-          hint="用热键或者桌面上的悬浮图标呼出一块全尺寸软键盘；点在上面的按键会送到当前前台窗口，不会打断你正在打字的程序"
+          hint="按键会输入到当前活动窗口。"
         >
           <Toggle
             checked={keyboard.enabled}
             onChange={(value) => update({ keyboard: { enabled: value } })}
           />
         </Row>
-        <Row label="呼出快捷键" hint="和快捷面板一样，按一次呼出、再按一次收起">
+        <Row label="呼出快捷键" hint="再次按下可收起键盘。">
           <div className="hotkey-cell">
             <code>{keyboard.hotkey || "未设置"}</code>
             <HotkeyCapture onCapture={(combo) => update({ keyboard: { hotkey: combo } })} />
@@ -142,11 +142,13 @@ export function KeyboardPage({
         </Row>
         <Row
           label="显示悬浮图标"
-          hint="桌面上放一个小图标，点一下就能呼出键盘，可以拖到任意位置——远程软件把键盘抢走时用它最方便"
+          hint="点击图标打开键盘，拖动可调整位置。"
         >
           <Toggle checked={keyboard.floatingIcon} onChange={(floatingIcon) => update({ keyboard: { floatingIcon } })} />
         </Row>
-        <Row label="键盘大小" hint="占工作区宽度的比例；高度按内容自动算，比例不变">
+      </Card>
+      <Card title="键盘布局">
+        <Row label="键盘大小" hint="按工作区宽度等比例缩放。">
           <Slider
             value={keyboard.sizePercent ?? 65}
             min={35}
@@ -156,14 +158,14 @@ export function KeyboardPage({
             format={(value) => `${value}%`}
           />
         </Row>
-        <Row label="带数字小键盘" hint="屏幕比较窄时可以关掉，键盘会窄一些">
+        <Row label="显示数字小键盘" hint="关闭后可为其他按键留出更多空间。">
           <Toggle
             checked={keyboard.numpad}
             onChange={(value) => update({ keyboard: { numpad: value } })}
           />
         </Row>
         {snap.hotkeyError && (
-          <p className="sub" style={{ color: "#b42318", margin: 0 }}>
+          <p className="sub" style={{ color: "var(--danger)", margin: 0 }}>
             {snap.hotkeyError}
           </p>
         )}
@@ -192,7 +194,7 @@ export function KeyboardPage({
       >
         {macros.length === 0 ? (
           <p className="sub" style={{ margin: 0 }}>
-            录几组常用的组合键（比如 Ctrl+Alt+Del、Alt+F4），键盘顶部会多出按钮，点一下直接发送。
+            新建方案并录制常用按键。保存后，点击键盘顶部的方案名称即可发送。
           </p>
         ) : (
           macros.map((macro) => (
@@ -245,7 +247,7 @@ export function KeyboardPage({
         )}
         {recordingId && (
           <p className="sub" style={{ margin: 0 }}>
-            正在录制：直接按键盘上的组合键，每按一下记一步，按「停止录制」结束。
+            正在录制。请按下组合键，完成后选择「停止录制」。
           </p>
         )}
       </Card>
@@ -285,9 +287,19 @@ export function HotkeysPage({
           ))}
         </Card>
       ))}
+      <Card title="虚拟键盘">
+        <Row label="打开或收起键盘">
+          <div className="hotkey-cell">
+            <code>{config.keyboard.hotkey || "未设置"}</code>
+            <HotkeyCapture onCapture={hotkey => update({ keyboard: { hotkey } })} />
+            <button type="button" className="btn" disabled={!config.keyboard.hotkey}
+              onClick={() => update({ keyboard: { hotkey: "" } })}>清除</button>
+          </div>
+        </Row>
+      </Card>
 
       {snap.hotkeyError && (
-        <p className="sub" style={{ color: "#b42318", margin: 0 }}>
+        <p className="sub" style={{ color: "var(--danger)", margin: 0 }}>
           {snap.hotkeyError}
         </p>
       )}

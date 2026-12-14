@@ -8,18 +8,20 @@
       html, body { margin: 0; height: 100%; background: transparent; overflow: hidden; }
       ::-webkit-scrollbar { display: none; width: 0; height: 0; }
       #root { height: 100%; }
-      /* 窗口本身 136 宽（系统下限），外面用窗口区域裁成 44 的小圆钮：
-         页面里只画左边这 44×44，剩下的部分根本不存在。 */
+      /* 可见区域与 KEYBOARD_ICON_CHIP 的尺寸一致。 */
       #root { display: flex; align-items: flex-start; justify-content: flex-start; width: 96px; height: 36px; overflow: hidden; }
       .kb-icon {
         width: 96px; height: 36px; display: flex; align-items: center; justify-content: center;
-        border-radius: 0; background: #ffffff; color: #0d0d0d;
+        border-radius: 18px; background: #f6faf9; color: #006d66;
+        box-shadow: inset 0 0 0 1px #658e8b60;
         cursor: grab;
       }
       .kb-icon:active { cursor: grabbing; }
       .kb-icon-dark {
-        background: #1c1c1e; color: #f2f2f7;
+        background: #20272d; color: #72d9c8;
       }
+      .kb-icon:hover { box-shadow: inset 0 0 0 1.5px currentColor; }
+      .kb-icon:active svg { transform: scale(.94); }
     </style>
   </head>
   <body class="icon-body">

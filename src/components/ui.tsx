@@ -1,6 +1,34 @@
-import { useEffect, useRef, useState } from "react";
+import { createContext, isValidElement, useContext, useEffect, useLayoutEffect, useId, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { createPortal } from "react-dom";
+
+const SettingLabel = createContext<string | undefined>(undefined);
+
+export function Dialog({ title, onCancel, children, className = "" }: {
+  title: string;
+  onCancel: () => void;
+  children: ReactNode;
+  className?: string;
+}) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useLayoutEffect(() => {
+    const dialog = ref.current!;
+    dialog.showModal();
+    dialog.querySelector<HTMLElement>("[data-initial-focus]")?.focus();
+    return () => dialog.close();
+  }, []);
+  return createPortal(
+    <dialog ref={ref} aria-label={title} className={`modal ${className}`}
+      onCancel={(e) => { e.preventDefault(); onCancel(); }}
+      onClick={(e) => {
+        if (e.target !== e.currentTarget) return;
+        const r = e.currentTarget.getBoundingClientRect();
+        if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) onCancel();
+      }}>
+      {children}
+    </dialog>, document.body,
+  );
+}
 
 export function Card({
   title,
@@ -12,7 +40,7 @@ export function Card({
   children: ReactNode;
 }) {
   return (
-    <section className="card">
+    <section className="card" data-setting={title}>
       {(title || action) && (
         <div className="card-head">
           {title ? <h2>{title}</h2> : <span />}
@@ -33,22 +61,32 @@ export function Row({
   hint?: string;
   children: ReactNode;
 }) {
+  const id = useId();
+  const simple = isValidElement(children) && children.type === Toggle;
   return (
-    <div className="row">
-      <div>
-        <div className="row-label">{label}</div>
+    <div className={simple ? "row switch-row" : "row"} data-setting={label}
+      onClick={simple ? (event) => {
+        if ((event.target as HTMLElement).closest("button") || window.getSelection()?.toString()) return;
+        event.currentTarget.querySelector<HTMLButtonElement>("button.toggle")?.click();
+      } : undefined}>
+      <div className="row-copy">
+        <div id={id} className="row-label">{label}</div>
         {hint && <div className="row-hint">{hint}</div>}
       </div>
-      <div className="row-control">{children}</div>
+      <SettingLabel.Provider value={id}>
+        <div className="row-control" role="group" aria-labelledby={id}>{children}</div>
+      </SettingLabel.Provider>
     </div>
   );
 }
 
 export function Toggle({
+  label,
   checked,
   onChange,
   disabled,
 }: {
+  label?: string;
   checked: boolean;
   onChange: (value: boolean) => void;
   disabled?: boolean;
@@ -57,12 +95,27 @@ export function Toggle({
     <button
       type="button"
       role="switch"
+      aria-label={label}
+      aria-labelledby={useContext(SettingLabel)}
       aria-checked={checked}
       disabled={disabled}
       className={`toggle ${checked ? "on" : ""}`}
       onClick={() => onChange(!checked)}
     />
   );
+}
+
+function navigateTabs(event: React.KeyboardEvent<HTMLDivElement>) {
+  const tabs = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]'));
+  const current = tabs.indexOf(event.target as HTMLButtonElement);
+  if (current < 0 || event.altKey || event.ctrlKey || event.metaKey) return;
+  const destinations: Record<string, number> = { ArrowLeft: (current + tabs.length - 1) % tabs.length,
+    ArrowRight: (current + 1) % tabs.length, Home: 0, End: tabs.length - 1 };
+  const index = destinations[event.key];
+  if (index === undefined || !tabs[index]) return;
+  event.preventDefault();
+  tabs[index].focus();
+  tabs[index].click();
 }
 
 export function Segmented<T extends string>({
@@ -75,12 +128,13 @@ export function Segmented<T extends string>({
   onChange: (value: T) => void;
 }) {
   return (
-    <div className="seg" role="tablist">
+    <div className="seg" role="tablist" aria-labelledby={useContext(SettingLabel)} onKeyDown={navigateTabs}>
       {options.map((option) => (
         <button
           type="button"
           key={option.value}
           role="tab"
+          tabIndex={option.value === value ? 0 : -1}
           aria-selected={option.value === value}
           className={option.value === value ? "active" : ""}
           onClick={() => onChange(option.value)}
@@ -119,12 +173,13 @@ export function Tabs<T extends string>({
   }, [value]);
 
   return (
-    <div className="tabs" role="tablist" ref={ref}>
+    <div className="tabs" role="tablist" aria-label="设置分组" ref={ref} onKeyDown={navigateTabs}>
       {options.map((option) => (
         <button
           type="button"
           key={option.value}
           role="tab"
+          tabIndex={option.value === value ? 0 : -1}
           aria-selected={option.value === value}
           className={`tab ${option.value === value ? "active" : ""}`}
           onClick={() => onChange(option.value)}
@@ -155,6 +210,8 @@ export function Slider({
     <>
       <input
         type="range"
+        aria-labelledby={useContext(SettingLabel)}
+        aria-valuetext={format(value)}
         min={min}
         max={max}
         step={step}
@@ -191,7 +248,7 @@ export function NumberField({
 
   const commit = (raw: string) => {
     const parsed = Number(raw);
-    if (!Number.isFinite(parsed)) {
+    if (raw.trim() === "" || !Number.isFinite(parsed)) {
       setText(String(value));
       return;
     }
@@ -204,6 +261,7 @@ export function NumberField({
     <span className="number-field">
       <input
         type="number"
+        aria-labelledby={useContext(SettingLabel)}
         inputMode="numeric"
         min={min}
         max={max}
@@ -258,6 +316,7 @@ export function ConfirmDialog({
   confirmLabel = "删除",
   cancelLabel = "取消",
   danger = true,
+  confirmDisabled = false,
   onConfirm,
   onCancel,
 }: {
@@ -267,50 +326,23 @@ export function ConfirmDialog({
   confirmLabel?: string;
   cancelLabel?: string;
   danger?: boolean;
+  confirmDisabled?: boolean;
   onConfirm: () => void;
   onCancel: () => void;
 }) {
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onCancel();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [open, onCancel]);
-
   if (!open) return null;
-  // 挂到 body 上：页面本身有 transform 动画，会让 position: fixed 相对页面
-  // 定位；页面一长，弹窗就落到首屏下面去了。
-  return createPortal(
-    <div
-      className="modal-backdrop"
-      role="presentation"
-      onClick={onCancel}
-    >
-      <div
-        className="modal"
-        role="dialog"
-        aria-modal="true"
-        aria-label={title}
-        onClick={(event) => event.stopPropagation()}
-      >
-        <h2>{title}</h2>
-        <div className="confirm-body">{children}</div>
-        <div className="modal-actions">
-          <button type="button" className="btn" onClick={onCancel}>
-            {cancelLabel}
-          </button>
-          <button
-            type="button"
-            className={`btn ${danger ? "danger" : "primary"}`}
-            onClick={onConfirm}
-          >
-            {confirmLabel}
-          </button>
-        </div>
+  return (
+    <Dialog title={title} onCancel={onCancel}>
+      <h2>{title}</h2>
+      <div className="confirm-body">{children}</div>
+      <div className="modal-actions">
+        <button data-initial-focus type="button" className="btn" onClick={onCancel}>
+          {cancelLabel}
+        </button>
+        <button type="button" className={`btn ${danger ? "danger" : "primary"}`} disabled={confirmDisabled} onClick={onConfirm}>
+          {confirmLabel}
+        </button>
       </div>
-    </div>,
-    document.body,
+    </Dialog>
   );
 }
