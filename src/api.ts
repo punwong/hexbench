@@ -299,29 +299,23 @@ export async function checkUpdate(): Promise<UpdateInfo | null> {
 
 export async function downloadUpdate(
   onProgress: (percent: number | null) => void,
-): Promise<void> {
-  if (!isTauri) return;
-  let downloaded = 0;
-  let total: number | null = null;
-  const unlisten = await listen<{ chunk: number; total: number | null }>(
+): Promise<UpdateInfo> {
+  const unlisten = await listen<{ downloaded: number; total: number | null }>(
     "update-progress",
-    (event) => {
-      downloaded += event.payload.chunk;
-      total = event.payload.total ?? total;
+    ({ payload: { downloaded, total } }) => {
       onProgress(total ? Math.min(100, Math.round((downloaded / total) * 100)) : null);
     },
   );
   try {
-    // Only fetches the installer; restarting is a separate, explicit step.
-    await invoke<UpdateInfo>("update_download");
+    return await invoke<UpdateInfo>("update_download");
   } finally {
     unlisten();
   }
 }
 
-export async function installDownloaded(): Promise<void> {
+export async function installDownloaded(version: string): Promise<void> {
   if (!isTauri) return;
-  await invoke("update_install");
+  await invoke("update_install", { version });
 }
 
 

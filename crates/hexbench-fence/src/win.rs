@@ -187,7 +187,7 @@ impl Drop for NativeFences {
 impl NativeFences {
     pub fn start(sink: EventSink) -> std::result::Result<Arc<Self>, String> {
         let (tx, rx) = channel::<Cmd>();
-        let (ready_tx, ready_rx) = channel::<std::result::Result<isize, String>>();
+        let (ready_tx, ready_rx) = std::sync::mpsc::sync_channel(0);
         let hwnds = Arc::new(Mutex::new(HashMap::new()));
         let thread_hwnds = Arc::clone(&hwnds);
         let join = thread::Builder::new()
@@ -201,7 +201,8 @@ impl NativeFences {
                 return Err(error);
             }
             Err(_) => {
-                let _ = join.join();
+                // 零容量握手：迟到的渲染线程无法进入消息循环。不要在这里无限 join。
+                drop(ready_rx);
                 return Err("原生渲染线程启动超时".to_string());
             }
         };
@@ -323,7 +324,15 @@ impl NativeFences {
         }
         if let Ok(mut slot) = self.join.lock() {
             if let Some(join) = slot.take() {
-                let _ = join.join();
+                let until = std::time::Instant::now() + std::time::Duration::from_secs(2);
+                while !join.is_finished() && std::time::Instant::now() < until {
+                    thread::sleep(std::time::Duration::from_millis(10));
+                }
+                if join.is_finished() {
+                    let _ = join.join();
+                } else {
+                    log::warn!("native fence: 退出等待超时，停止阻塞应用退出");
+                }
             }
         }
         if let Ok(mut map) = self.hwnds.lock() {
@@ -356,7 +365,7 @@ fn render_thread(
     rx: std::sync::mpsc::Receiver<Cmd>,
     sink: EventSink,
     hwnds: Arc<Mutex<HashMap<String, isize>>>,
-    ready: Sender<std::result::Result<isize, String>>,
+    ready: std::sync::mpsc::SyncSender<std::result::Result<isize, String>>,
 ) {
     unsafe {
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
@@ -415,16 +424,24 @@ fn render_thread(
     } {
         Ok(hwnd) => hwnd,
         Err(error) => {
+            unsafe {
+                if !hook.0.is_null() {
+                    let _ = UnhookWindowsHookEx(hook);
+                }
+                ENGINE.with(|cell| cell.set(std::ptr::null_mut()));
+                drop(Box::from_raw(engine));
+                CoUninitialize();
+            }
             let _ = ready.send(Err(format!("唤醒窗口创建失败：{error}")));
             return;
         }
     };
-    let _ = ready.send(Ok(wake.0 as isize));
+    let started = ready.send(Ok(wake.0 as isize)).is_ok();
     log::info!("native fence: 渲染线程就绪（D3D11 + D2D + DComp + DWrite + WIC）");
 
     let mut msg = MSG::default();
     unsafe {
-        while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+        while started && GetMessageW(&mut msg, None, 0, 0).0 > 0 {
             if msg.message == WM_FENCE_WAKE && msg.hwnd == wake {
                 while let Ok(cmd) = rx.try_recv() {
                     let quit = handle_cmd(&mut *engine, cmd, &hwnds);
@@ -438,6 +455,7 @@ fn render_thread(
             let _ = TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
+        let _ = DestroyWindow(wake);
         // 万一 WM_QUIT 是别处来的，也要把窗口收干净。
         destroy_all(&mut *engine);
         if !(*engine).hook.0.is_null() {

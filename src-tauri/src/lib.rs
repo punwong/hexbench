@@ -150,7 +150,7 @@ struct AppState {
     /// Installer bytes fetched by `update_download`, waiting for
     /// `update_install`. Kept in memory (a couple of MB) so the user can
     /// download first and restart later.
-    pending_update: Mutex<Option<Vec<u8>>>,
+    pending_update: Mutex<Option<PendingUpdate>>,
     /// Result of the last update check, shared by every window so opening the
     /// main window does not hit the network again.
     update_status: Mutex<UpdateStatus>,
@@ -787,9 +787,16 @@ struct UpdateInfoDto {
     date: String,
 }
 
+/// Keep the verified download and its exact installer together. Never re-query
+/// "latest" between the download and the user's install click.
+struct PendingUpdate {
+    version: String,
+    install: Box<dyn FnOnce() -> Result<(), String> + Send>,
+}
+
 #[derive(Clone, Serialize)]
 struct UpdateProgress {
-    chunk: usize,
+    downloaded: u64,
     total: Option<u64>,
 }
 
@@ -851,7 +858,7 @@ async fn check_once(app: &AppHandle) -> Result<Option<UpdateInfoDto>, String> {
     Ok(update.map(|update| UpdateInfoDto {
         version: update.version.clone(),
         notes: update.body.clone().unwrap_or_default(),
-        date: update.date.map(|date| date.to_string()).unwrap_or_default(),
+        date: update.date.as_ref().map(|date| date.to_string()).unwrap_or_default(),
     }))
 }
 
@@ -872,7 +879,8 @@ async fn update_download(
 
     let progress_app = app.clone();
     // 下载回调是按 chunk 来的：直接广播会把所有窗口刷屏，100ms 一条就够了。
-    let last_progress = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let last_progress = AtomicU64::new(0);
+    let received = AtomicU64::new(0);
     let bytes = update
         .download(
             move |chunk, total| {
@@ -881,7 +889,8 @@ async fn update_download(
                     .map(|elapsed| elapsed.as_millis() as u64)
                     .unwrap_or(0);
                 let previous = last_progress.load(Ordering::Relaxed);
-                let finished = total.is_some_and(|total| chunk as u64 >= total);
+                let downloaded = received.fetch_add(chunk as u64, Ordering::Relaxed) + chunk as u64;
+                let finished = total.is_some_and(|total| downloaded >= total);
                 if now.saturating_sub(previous) < 100 && !finished {
                     return;
                 }
@@ -889,7 +898,7 @@ async fn update_download(
                 let _ = progress_app.emit_to(
                     "main",
                     "update-progress",
-                    UpdateProgress { chunk, total },
+                    UpdateProgress { downloaded, total },
                 );
             },
             || {},
@@ -900,28 +909,26 @@ async fn update_download(
     let info = UpdateInfoDto {
         version: update.version.clone(),
         notes: update.body.clone().unwrap_or_default(),
-        date: update.date.map(|date| date.to_string()).unwrap_or_default(),
+        date: update.date.as_ref().map(|date| date.to_string()).unwrap_or_default(),
     };
-    *state.pending_update.lock().unwrap() = Some(bytes);
+    let pending = PendingUpdate {
+        version: info.version.clone(),
+        install: Box::new(move || update.install(bytes).map_err(|error| error.to_string())),
+    };
+    *state.pending_update.lock().unwrap_or_else(|e| e.into_inner()) = Some(pending);
     Ok(info)
 }
 
-#[tauri::command]
-async fn update_install(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
-    let updater = build_updater(&app)?;
-    let Some(update) = updater.check().await.map_err(|error| error.to_string())? else {
-        return Err("没有可用的更新".to_string());
+#[tauri::command(async)]
+fn update_install(version: String, state: State<'_, AppState>) -> Result<(), String> {
+    let pending = {
+        let mut slot = state.pending_update.lock().unwrap_or_else(|e| e.into_inner());
+        if slot.as_ref().is_none_or(|p| p.version != version) {
+            return Err("待安装版本已变化，请重新检查更新".into());
+        }
+        slot.take().ok_or("还没有下载更新包")?
     };
-    // 检查通过之后才取走已经下载的字节：先取再检查的话，一次网络抖动就会把
-    // 已经下载好的包丢掉，用户得重新下载。
-    let bytes = state
-        .pending_update
-        .lock()
-        .unwrap()
-        .take()
-        .ok_or_else(|| "还没有下载更新包".to_string())?;
-    // Verifies the minisign signature before handing the package to NSIS.
-    update.install(bytes).map_err(|error| error.to_string())
+    (pending.install)()
 }
 
 /// Let the user click any window to pick it.
@@ -5822,6 +5829,8 @@ fn ui_uses_dark_theme(app: &AppHandle) -> bool {
 }
 
 fn native_host(app: &AppHandle) -> Option<Arc<hexbench_fence::NativeFences>> {
+    static STARTING: Mutex<()> = Mutex::new(());
+    let _start = STARTING.lock().unwrap_or_else(|e| e.into_inner());
     if let Ok(slot) = NATIVE_FENCES.lock() {
         if let Some(host) = slot.as_ref() {
             return Some(Arc::clone(host));
@@ -6022,7 +6031,7 @@ fn native_host(app: &AppHandle) -> Option<Arc<hexbench_fence::NativeFences>> {
             Some(host)
         }
         Err(error) => {
-            log::warn!("fence: 原生渲染层启动失败，回退到 WebView：{error}");
+            log::warn!("fence: 原生渲染层启动失败：{error}");
             None
         }
     }
@@ -6777,6 +6786,13 @@ fn apply_fence_windows(app: &AppHandle) {
         Vec::new()
     };
     // 原生宿主起不来（没有 D3D11 / 合成器）时桌面只能空着，日志里说清楚。
+    // 没有任何可见格子时只通知已有宿主清屏，不为它初始化 GPU 或鼠标钩子。
+    if desired.is_empty() {
+        if let Some(host) = NATIVE_FENCES.lock().ok().and_then(|slot| slot.clone()) {
+            native_sync(app, &desktop, &desired, &host);
+        }
+        return;
+    }
     let Some(host) = native_host(app) else {
         log::warn!("fence: 原生渲染不可用");
         return;
@@ -7313,7 +7329,7 @@ fn fence_next_id(desktop: &DesktopSettings) -> String {
 
 /// 在光标所在显示器上找个位置摆一格：同屏已有的依次往后错开，别叠在一起。
 fn fence_place(
-    desktop: &mut DesktopSettings,
+    desktop: &DesktopSettings,
     id: String,
     title: String,
     path: String,
@@ -7385,14 +7401,14 @@ fn fence_create(path: String, app: AppHandle) -> Result<FenceSettings, String> {
     if !folder.is_dir() {
         return Err("文件夹不存在".to_string());
     }
-    let mut desktop = desktop_snapshot(&app);
+    let desktop = desktop_snapshot(&app);
     let title = folder
         .file_name()
         .and_then(|name| name.to_str())
         .unwrap_or("格子")
         .to_string();
     let id = fence_next_id(&desktop);
-    let fence = fence_place(&mut desktop, id, title, path.clone(), FenceKind::Folder)?;
+    let fence = fence_place(&desktop, id, title, path.clone(), FenceKind::Folder)?;
     add_fence(&app, &fence)?;
     log::info!("fence {}: created for {path}", fence.id);
     Ok(fence)
@@ -7402,7 +7418,7 @@ fn fence_create(path: String, app: AppHandle) -> Result<FenceSettings, String> {
 /// 目录名用标题 + id，标题之后改了也不会把目录搬来搬去。
 #[tauri::command(async)]
 fn fence_create_box(title: String, app: AppHandle) -> Result<FenceSettings, String> {
-    let mut desktop = desktop_snapshot(&app);
+    let desktop = desktop_snapshot(&app);
     if desktop.fences.len() >= FENCE_MAX {
         return Err(format!("最多放 {FENCE_MAX} 个格子"));
     }
@@ -7419,7 +7435,7 @@ fn fence_create_box(title: String, app: AppHandle) -> Result<FenceSettings, Stri
         .join(format!("{}-{}", sanitize_dir_name(&title), &id[1..]));
     std::fs::create_dir_all(&store).map_err(|error| format!("建收纳目录失败：{error}"))?;
     let fence = fence_place(
-        &mut desktop,
+        &desktop,
         id,
         title,
         store.to_string_lossy().to_string(),
@@ -8351,19 +8367,21 @@ fn spawn_engine(shared: Arc<Mutex<Shared>>) {
 
         loop {
             tick_count += 1;
-            let (desired, paused, refresh_requested, poll_ms) = {
-                let mut state = shared.lock().unwrap();
+            let (desired, paused, poll_ms) = {
+                let mut state = shared.lock().unwrap_or_else(|e| e.into_inner());
                 let refresh = std::mem::take(&mut state.refresh_requested);
-                (
-                    state.config.clone(),
-                    state.paused,
-                    refresh,
-                    state.config.trigger.poll_ms,
-                )
+                let live = &state.config;
+                let current = engine.config();
+                let changed = refresh || live.enabled != current.enabled
+                    || live.trigger != current.trigger || live.guard != current.guard;
+                let desired = changed.then(|| Config {
+                    enabled: live.enabled, trigger: live.trigger.clone(), guard: live.guard.clone(),
+                    ..Config::default()
+                });
+                (desired, state.paused, live.trigger.poll_ms)
             };
-
-            if refresh_requested || engine.config() != &desired {
-                engine.set_config(desired.clone());
+            if let Some(next) = desired {
+                engine.set_config(next);
             }
 
             let tick = if paused {
@@ -9265,13 +9283,6 @@ pub fn run() {
     web_panel_show,
     web_side_state,
     web_side_toggle,
-    web_panel_hide,
-    web_page_open,
-    web_page_nav,
-    launcher_web_sites,
-    site_icon,
-    web_panel_show,
-    web_side_state,
     web_panel_hide,
     web_page_open,
     web_page_nav,

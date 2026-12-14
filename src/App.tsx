@@ -173,6 +173,7 @@ export default function App() {
         setUpdateCheckedAt(Date.now());
         return;
       }
+      if (stable) return;
       setUpdateVersion(info.version);
       setUpdateNotes(info.notes ?? "");
       setUpdateDate(info.date ?? "");
@@ -189,7 +190,11 @@ export default function App() {
     setUpdatePhase("downloading");
     setUpdateProgress(0);
     try {
-      await downloadUpdate(setUpdateProgress);
+      const downloaded = await downloadUpdate(setUpdateProgress);
+      setUpdateVersion(downloaded.version);
+      setUpdateNotes(downloaded.notes ?? "");
+      setUpdateDate(downloaded.date ?? "");
+      setUpdateProgress(100);
       setUpdatePhase("ready");
     } catch (reason) {
       setUpdateError(String(reason));
@@ -200,12 +205,12 @@ export default function App() {
   const runInstall = useCallback(async () => {
     try {
       // Hands the package to NSIS, which replaces the files and restarts us.
-      await installDownloaded();
+      if (updateVersion) await installDownloaded(updateVersion);
     } catch (reason) {
       setUpdateError(String(reason));
       setUpdatePhase("error");
     }
-  }, []);
+  }, [updateVersion]);
 
   // Silent update: as soon as a newer version is known, fetch it in the
   // background. The sidebar then only ever offers a single「安装」action.
@@ -236,6 +241,7 @@ export default function App() {
         setUpdateCheckedAt(status.checkedAt * 1000);
       }
       if (status.version) {
+        if (updatePhaseRef.current === "ready" || updatePhaseRef.current === "downloading") return;
         setUpdateVersion(status.version);
         setUpdateNotes(status.notes ?? "");
         setUpdateDate(status.date ?? "");

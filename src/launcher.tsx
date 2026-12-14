@@ -802,18 +802,28 @@ function Launcher() {
       setLoading(true);
       if (newView && gridRef.current) gridRef.current.scrollTop = 0;
       const channel = new Channel<LauncherPage>();
+      const known = new Set<string>();
+      const pending: LauncherItem[] = [];
+      let frame = 0;
+      const flush = () => {
+        frame = 0;
+        if (!alive || token !== viewToken.current || !pending.length) return;
+        const fresh = pending.splice(0);
+        setItems((previous) => previous.concat(fresh));
+        requestAnimationFrame(restoreScroll);
+      };
       channel.onmessage = (page) => {
         if (!alive || token !== viewToken.current) return;
-        if (page.items.length) {
-          setItems((previous) => {
-            // 分页只该往后接；同一批文件已经在列表里就跳过这一条。
-            // 刷新（整份重读）和分页偶尔会前后脚各写一次，叠起来就是双份，
-            // 界面上闪一下「文件变多了」再回落。
-            const known = new Set(previous.map((item) => item.path));
-            const fresh = page.items.filter((item) => !known.has(item.path));
-            return fresh.length ? [...previous, ...fresh] : previous;
-          });
-          requestAnimationFrame(restoreScroll);
+        for (const item of page.items) {
+          if (known.has(item.path)) continue;
+          known.add(item.path);
+          pending.push(item);
+        }
+        if (page.done) {
+          if (frame) cancelAnimationFrame(frame);
+          flush();
+        } else if (!frame) {
+          frame = requestAnimationFrame(flush);
         }
         if (page.done) setLoading(false);
       };
