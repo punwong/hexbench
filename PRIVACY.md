@@ -4,7 +4,7 @@
 
 ## English
 
-**Effective December 14, 2026** · This policy covers the HexBench desktop app for Windows published by [punwong](https://github.com/punwong), including the WinGet submission for v0.1.3 and the features available in v0.14.8.
+**Effective December 15, 2026** · This policy covers the HexBench desktop app for Windows published by [punwong](https://github.com/punwong), including the WinGet submission for v0.1.3 and the features available in v0.14.9.
 
 HexBench works without a HexBench account. The app does not send usage analytics, advertising identifiers or automatic crash reports to the developer. It does make network requests for updates and for the features described below.
 
@@ -13,7 +13,7 @@ HexBench works without a HexBench account. The app does not send usage analytics
 - **Desktop controls.** HexBench reads cursor position, display layout, keyboard and mouse state, and information about the active window or process to handle shortcuts, gestures, desktop switching and app-specific settings. When you paste or send content, the Windows clipboard or the receiving app may retain a copy. Check the destination before sending.
 - **Settings and personal content.** HexBench saves settings in `%APPDATA%\io.github.hexbench\config.json` and can keep the previous copy in `config.json.bak`. In v0.1.3 this includes quick-phrase titles and text, which may contain private messages, and target window settings. In v0.14.8 settings can include folder paths, website URLs, filenames of pinned notes, display layouts and recorded keyboard shortcuts. Treat these files as private. The configuration as a whole is readable JSON.
 - **Files and notes in v0.14.8.** The app reads folders and thumbnails to display your files. It stores Markdown notes and images in your chosen folder, by default `HexBench 收藏` under Documents. For sorting, `usage.json` beside the configuration records file paths, open counts and last-opened times. It keeps up to 4,000 entries. Thumbnail caches and images pasted into file dialogs can remain under `%LOCALAPPDATA%\io.github.hexbench`.
-- **Development builds after v0.14.8.** When upgrading a local configuration that still contains quick phrases, HexBench tries to archive them in readable `hexbench-phrases-v2.json` beside the configuration file. If archiving fails, the local field is retained. Neither the archive nor that field is included in WebDAV uploads by these builds. Deleting notes leaves their image files in place. Review the archive, backups, Recycle Bin and image folder when removing private data.
+- **Upgrading to v0.14.9.** When upgrading a local configuration that still contains quick phrases, HexBench tries to archive them in readable `hexbench-phrases-v2.json` beside the configuration file. If archiving fails, the local field is retained. Neither the archive nor that field is included in WebDAV uploads by v0.14.9. Deleting notes leaves their image files in place. Review the archive, backups, Recycle Bin and image folder when removing private data.
 - **Diagnostics.** Local logs and diagnostic reports can contain paths, settings, URLs and error details. Review and redact them before sharing. Posting a report on a public issue makes it visible to others.
 
 ### Optional WebDAV sync
@@ -39,7 +39,7 @@ For privacy questions, [contact the maintainer on GitHub](https://github.com/pun
 
 ## 中文
 
-**生效日期为 2026 年 12 月 14 日**。本政策适用于 [punwong](https://github.com/punwong) 发布的 Windows 桌面应用 HexBench，涵盖提交至 WinGet 的 v0.1.3 和 v0.14.8 提供的功能。
+**生效日期为 2026 年 12 月 15 日**。本政策适用于 [punwong](https://github.com/punwong) 发布的 Windows 桌面应用 HexBench，涵盖提交至 WinGet 的 v0.1.3 和 v0.14.9 提供的功能。
 
 使用 HexBench 无需注册账号。应用不会向开发者发送使用情况分析数据、广告标识符或自动崩溃报告。检查更新和使用下列联网功能时，应用会发出网络请求。
 
@@ -48,7 +48,7 @@ For privacy questions, [contact the maintainer on GitHub](https://github.com/pun
 - **桌面操作。** 为响应热键、手势、虚拟桌面切换和针对特定程序的设置，HexBench 会读取光标位置、显示器布局、键鼠状态以及前台窗口或进程信息。粘贴或发送内容时，Windows 剪贴板或接收程序可能保留副本。发送前请确认目标窗口。
 - **设置与个人内容。** 应用将设置保存在 `%APPDATA%\io.github.hexbench\config.json`，并可能将上一份配置保留在 `config.json.bak`。v0.1.3 的配置包含快捷语标题、正文和目标窗口设置，快捷语可能包含私人通信内容。v0.14.8 的配置可能包含文件夹路径、网址、钉住的便签文件名、显示器布局和录制的组合键。配置文件整体是可读的 JSON，请妥善保管。
 - **v0.14.8 的文件与便签。** 应用会读取目录和缩略图以展示文件。Markdown 便签及图片保存在你选定的目录，默认是“文档”下的 `HexBench 收藏`。为按使用频率排序，配置目录中的 `usage.json` 会记录文件路径、打开次数和最近打开时间，最多保留 4,000 条。缩略图缓存和粘贴到文件对话框的图片可能保留在 `%LOCALAPPDATA%\io.github.hexbench` 下。
-- **v0.14.8 之后的开发版。** 如果旧配置中仍有快捷语，应用会尝试在配置目录写入明文归档 `hexbench-phrases-v2.json`。归档失败时保留本机配置中的原字段。该开发版不会通过 WebDAV 上传此字段或归档。删除便签会保留图片。清理个人数据时请同时检查归档、备份、回收站和图片目录。
+- **升级至 v0.14.9。** 如果旧配置中仍有快捷语，应用会尝试在配置目录写入明文归档 `hexbench-phrases-v2.json`。归档失败时保留本机配置中的原字段。v0.14.9 不会通过 WebDAV 上传此字段或归档。删除便签会保留图片。清理个人数据时请同时检查归档、备份、回收站和图片目录。
 - **诊断信息。** 本地日志和诊断报告可能含有路径、设置、网址及错误详情。分享前请检查并隐去私人信息。公开发布到 GitHub 议题后，其他人也能看到这些内容。
 
 ### 可选的 WebDAV 同步

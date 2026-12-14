@@ -185,7 +185,7 @@ There is a single source of truth: `%APPDATA%\io.github.hexbench\config.json`. C
 
 Writes go through `config.json.tmp` and keep a backup in `config.json.bak` for recovery. Windows DPAPI protects the WebDAV password stored in `config.json` under `sync.password`. Other settings are readable JSON. Keep the configuration and backups private.
 
-If an older configuration still contains `phrases`, this development build archives the field as readable `hexbench-phrases-v2.json` in the settings directory. It stays local and is not imported as notes. When an existing archive differs, the original field stays in local settings and the existing file is preserved. Include these files when reviewing backups and deleting private data.
+If an older configuration still contains `phrases`, HexBench v0.14.9 archives the field as readable `hexbench-phrases-v2.json` in the settings directory. It stays local and is not imported as notes. When an existing archive differs, the original field stays in local settings and the existing file is preserved. Include these files when reviewing backups and deleting private data.
 
 ### Config sync (WebDAV)
 
