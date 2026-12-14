@@ -57,12 +57,14 @@ impl WebDav {
             .call()
         {
             Ok(_) => Ok(()),
-            Err(ureq::Error::Status(401, _)) => Err("认证失败：用户名或密码不对".to_string()),
-            Err(ureq::Error::Status(404, _)) => Err("目录不存在，检查 URL".to_string()),
+            Err(ureq::Error::Status(401, _)) => Err("认证失败，请检查用户名和密码。".to_string()),
+            Err(ureq::Error::Status(404, _)) => {
+                Err("找不到远程目录，请检查 WebDAV 地址。".to_string())
+            }
             Err(ureq::Error::Status(405, _)) => {
                 Err("服务器不支持 WebDAV（PROPFIND 405），确认这是 WebDAV 地址".to_string())
             }
-            Err(error) => Err(describe(&url, error)),
+            Err(error) => Err(describe(error)),
         }
     }
 
@@ -80,7 +82,7 @@ impl WebDav {
                 .map(Some)
                 .map_err(|error| error.to_string()),
             Err(ureq::Error::Status(404, _)) => Ok(None),
-            Err(error) => Err(describe(&url, error)),
+            Err(error) => Err(describe(error)),
         }
     }
 
@@ -95,10 +97,10 @@ impl WebDav {
             .send_string(body)
         {
             Ok(_) => Ok(()),
-            Err(ureq::Error::Status(409, _)) | Err(ureq::Error::Status(404, _)) => Err(format!(
-                "远程目录不存在（{url}），先在网盘里建好这个文件夹"
-            )),
-            Err(error) => Err(describe(&url, error)),
+            Err(ureq::Error::Status(409, _)) | Err(ureq::Error::Status(404, _)) => {
+                Err("远程目录不存在，请先在网盘中创建对应文件夹。".to_string())
+            }
+            Err(error) => Err(describe(error)),
         }
     }
 }
@@ -133,9 +135,43 @@ pub fn open_secret(sealed: &str) -> Option<String> {
     }
 }
 
-fn describe(url: &str, error: ureq::Error) -> String {
+// Transport's Display may include the full URL (including query parameters).
+// Return a short explanation and a separate, non-sensitive diagnostic line.
+fn describe(error: ureq::Error) -> String {
     match error {
-        ureq::Error::Status(code, _) => format!("HTTP {code}（{url}）"),
-        ureq::Error::Transport(transport) => format!("连不上 {url}：{transport}"),
+        ureq::Error::Status(code, _) => {
+            let message = match code {
+                401 => "认证失败，请检查用户名和密码。",
+                403 => "没有访问权限，请检查账户对该目录的权限。",
+                500..=599 => "服务器暂时无法处理请求，请稍后重试。",
+                _ => "服务器拒绝了请求，请检查 WebDAV 地址和账户权限。",
+            };
+            format!("{message}\nHTTP {code}")
+        }
+        ureq::Error::Transport(transport) => {
+            let kind = transport.kind();
+            let mut source = std::error::Error::source(&transport);
+            let mut code = None;
+            while let Some(cause) = source {
+                if let Some(io) = cause.downcast_ref::<std::io::Error>() {
+                    code = io.raw_os_error();
+                    break;
+                }
+                source = cause.source();
+            }
+            let message = match code {
+                Some(10061) => "服务器拒绝连接，请检查端口和 WebDAV 服务是否已启动。",
+                Some(10060) => "连接超时，请检查网络后重试。",
+                _ => match kind {
+                    ureq::ErrorKind::InvalidUrl => "地址无效，请填写完整的 WebDAV 目录地址。",
+                    ureq::ErrorKind::Dns => "找不到服务器，请检查域名和网络连接。",
+                    _ => "无法连接到服务器，请检查 WebDAV 地址和网络连接。",
+                },
+            };
+            match code {
+                Some(code) => format!("{message}\n{kind:?} · 系统错误 {code}"),
+                None => format!("{message}\n{kind:?}"),
+            }
+        }
     }
 }

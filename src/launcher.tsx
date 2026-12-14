@@ -423,16 +423,17 @@ function Launcher() {
     return listing;
   }, []);
 
-  /** 回到上次停留的位置；没记住就回到「全部」。 */
+  // 只恢复侧栏仍可见的位置，用户主动隐藏「全部」时优先打开首个可见分类。
   const restore = useCallback(
     (listing: LauncherRoot | null) => {
-      // 上次的位置还得存在：分类换过 / 目录删了，就退回「全部」。
-      // 这里必须用接口刚返回的数据，而不是组件状态——调用这一刻状态还是旧的。
       const base = listing?.lastBase ?? "";
-      const known =
-        !!base &&
-        (listing?.categories.some((category) => category.path === base) ||
-          (listing?.folders ?? []).includes(base));
+      const category = listing?.categories.find(item => !item.hidden && item.path === base);
+      const pinned = !!(base && listing && listing.folders.includes(base) && (listing.lastPinned || !category));
+      const restoreFolder = listing?.rememberLocation && listing.lastKind === "folder" && (pinned || !!category);
+      const first = listing && !listing.allVisible && !restoreFolder
+        ? listing.categories.find(item => !item.hidden) : undefined;
+      const fallback = listing && !listing.allVisible && !restoreFolder && !first
+        ? listing.folders[0] : undefined;
       if (listing) {
         const plain = readPref(listing.view, listing.sortKey, listing.sortDir, listing.viewZoom);
         viewPrefs.current = {
@@ -446,12 +447,7 @@ function Launcher() {
         };
         pinnedViewSet.current = listing.pinnedViewSet;
         // 上次停在快速访问里就套那一套，否则用分类的。
-        const pinnedRestore =
-          !!listing.rememberLocation &&
-          listing.lastKind === "folder" &&
-          known &&
-          !!listing.lastPinned &&
-          (listing.folders ?? []).includes(base);
+        const pinnedRestore = (restoreFolder && pinned) || !!fallback;
         const pref =
           pinnedRestore && pinnedViewSet.current ? viewPrefs.current.pinned : plain;
         setView(pref.view);
@@ -459,17 +455,15 @@ function Launcher() {
         setZoom(pref.zoom);
         restoredRef.current = true;
       }
-      if (listing?.rememberLocation && listing.lastKind === "folder" && known) {
-        // 同一个文件夹可能既是分类又是快速访问：按上次停在哪一行还原，
-        // 否则高亮会落到另一边。
-        const pinned = !!listing.lastPinned && (listing.folders ?? []).includes(base);
-        setScope({
-          kind: "folder",
-          base,
-          label: listing.lastLabel || "文件夹",
-          pinned: pinned || undefined,
-        });
+      if (listing && restoreFolder) {
+        setScope({ kind: "folder", base, label: listing.lastLabel || folderLabel(base), pinned });
         setPath(listing.lastPath || base);
+        return;
+      }
+      const folder = first?.path ?? fallback;
+      if (folder) {
+        setScope({ kind: "folder", base: folder, label: first?.name ?? folderLabel(folder), pinned: !first });
+        setPath(folder);
         return;
       }
       setScope({ kind: "all" });
@@ -556,6 +550,8 @@ function Launcher() {
       }
       // 面包屑优先：拖到「上一级」那一段上松手，就移进那一层。
       if (!dest) return;
+      // 拖过侧栏会切换目录并重置搜索框。此刻 Ctrl+Z 应撤销文件操作。
+      inputEditingRef.current = false;
       void invoke(copy ? "launcher_copy_into" : "launcher_move_into", { dest, paths })
         .then(() => {
           // 移走的文件不在这个目录了：选中集合里的旧路径要去掉，
@@ -954,7 +950,7 @@ function Launcher() {
     setPicked(new Set());
     anchor.current = -1;
     hoverArmed.current = false;
-    inputEditingRef.current = true;
+    inputEditingRef.current = !dragActiveRef.current;
     requestAnimationFrame(() => inputRef.current?.focus());
   }, []);
 
@@ -1890,6 +1886,7 @@ function Launcher() {
       stop();
       // 从这一刻到 DoDragDrop 返回，主线程被它占着：这期间别发读目录的命令。
       dragActiveRef.current = true;
+      inputEditingRef.current = false;
       dragSeenAt.current = Date.now();
       void invoke("launcher_begin_drag", { paths })
         .catch((error) => showToast(String(error)))

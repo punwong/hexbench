@@ -15,7 +15,9 @@ export function SortableRows({
   items,
   onReorder,
   trailing,
+  showPath = false,
 }: {
+  showPath?: boolean;
   items: Array<{ key: string; label: string; hint?: string }>;
   onReorder: (from: number, to: number) => void;
   trailing?: (index: number) => ReactNode;
@@ -95,8 +97,17 @@ export function SortableRows({
           <span className="grip" aria-hidden="true">
             ⠿
           </span>
-          <span className="sortable-label">{item.label}</span>
-          {item.hint && <span className="sub">{item.hint}</span>}
+          {showPath ? (
+            <span className="sortable-folder" title={item.hint}>
+              <span className="sortable-label">{item.label}</span>
+              <span className="sub">{item.hint}</span>
+            </span>
+          ) : (
+            <>
+              <span className="sortable-label">{item.label}</span>
+              {item.hint && <span className="sub">{item.hint}</span>}
+            </>
+          )}
           <span className="sortable-actions">{trailing?.(index)}</span>
         </div>
       ))}

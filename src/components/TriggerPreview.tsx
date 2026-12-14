@@ -143,6 +143,8 @@ export function TriggerPreview({
   }
 
   const regions = previewRegions(monitors, trigger);
+  const width = monitors.length === 1 ? 400 : WIDTH;
+  const pad = monitors.length === 1 ? 10 : PAD;
 
   const minX = Math.min(...monitors.map((m) => m.x));
   const maxX = Math.max(...monitors.map((m) => m.x + m.w));
@@ -150,16 +152,16 @@ export function TriggerPreview({
   const maxY = Math.max(...monitors.map((m) => m.y + m.h));
   const spanX = maxX - minX;
   const spanY = maxY - minY;
-  const scale = Math.min((WIDTH - PAD * 2) / spanX, (HEIGHT - PAD * 2) / spanY);
-  const offsetX = PAD + (WIDTH - PAD * 2 - spanX * scale) / 2 - minX * scale;
-  const offsetY = PAD + (HEIGHT - PAD * 2 - spanY * scale) / 2 - minY * scale;
+  const scale = Math.min((width - pad * 2) / spanX, (HEIGHT - pad * 2) / spanY);
+  const offsetX = pad + (width - pad * 2 - spanX * scale) / 2 - minX * scale;
+  const offsetY = pad + (HEIGHT - pad * 2 - spanY * scale) / 2 - minY * scale;
   const sx = (x: number) => offsetX + x * scale;
   const sy = (y: number) => offsetY + y * scale;
 
   return (
     <svg
       className="map"
-      viewBox={`0 0 ${WIDTH} ${HEIGHT}`}
+      viewBox={`0 0 ${width} ${HEIGHT}`}
       role="img"
       aria-label="触发范围预览"
     >

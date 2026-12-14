@@ -142,7 +142,7 @@ function FenceRulesEditor({ fence }: { fence: FenceSettings }) {
   return (
     <div className="rule-editor">
       <p className="sub" style={{ marginTop: 0 }}>
-        符合规则的文件将移入此收纳盒。建议先预览整理结果，可用 Ctrl+Z 撤销。
+        符合规则的文件将移入此收纳盒。建议先预览。可在快捷面板中按 Ctrl+Z 逐组撤销。
       </p>
       <Row label="自动整理" hint="来源文件夹发生变化时自动执行规则。关闭后仍可手动整理。">
         <Toggle
@@ -210,6 +210,16 @@ function FenceRulesEditor({ fence }: { fence: FenceSettings }) {
               />
             </label>
             <label>
+              收进子目录
+              <input
+                className="side-input"
+                value={rule.subdir}
+                placeholder="可选，例如 图片"
+                onChange={(event) => patch(index, { subdir: event.target.value })}
+                onBlur={() => save(draft)}
+              />
+            </label>
+            <label>
               大于（MB）
               <input
                 className="side-input"
@@ -241,16 +251,6 @@ function FenceRulesEditor({ fence }: { fence: FenceSettings }) {
                 onChange={(event) =>
                   patch(index, { olderThanDays: Number(event.target.value) || 0 })
                 }
-                onBlur={() => save(draft)}
-              />
-            </label>
-            <label>
-              收进子目录
-              <input
-                className="side-input"
-                value={rule.subdir}
-                placeholder="可选，例如 图片"
-                onChange={(event) => patch(index, { subdir: event.target.value })}
                 onBlur={() => save(draft)}
               />
             </label>

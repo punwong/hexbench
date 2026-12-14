@@ -198,6 +198,7 @@ export function TriggerPage({
   const sidesLabel =
     trigger.sides === "both" ? "两侧" : trigger.sides === "left" ? "仅左" : "仅右";
   const percent = Math.round(trigger.ratio * 100);
+  const screen = monitors.find(m => m.primary) ?? monitors[0];
   const corners = trigger.position === "both" && trigger.sides === "both";
 
   return (
@@ -221,20 +222,22 @@ export function TriggerPage({
           </div>
         }
       >
-        <TriggerPreview monitors={monitors} trigger={trigger} />
-        <div className="legend">
-          <span>
-            <i className="swatch area" />
-            触发带
-          </span>
-          <span>
-            <i className="swatch edge" />
-            可触发边缘
-          </span>
+        <div className={monitors.length === 1 ? "trigger-preview single" : "trigger-preview"}>
+          <TriggerPreview monitors={monitors} trigger={trigger} />
+          <div className="trigger-caption">
+            {screen && <span className="trigger-height">
+              {monitors.length > 1 ? "主屏" : ""}{trigger.position === "both" ? "上下各" : positionLabel}
+              {" "}{Math.round(screen.h * trigger.ratio)} px
+            </span>}
+            <div className="legend">
+              <span><i className="swatch area" />触发带</span>
+              <span><i className="swatch edge" />可触发边缘</span>
+            </div>
+            <span className="sub">{monitors.length > 1
+              ? "屏幕拼接处不触发。"
+              : "将鼠标移到加深的边缘即可切换。"}</span>
+          </div>
         </div>
-        <p className="sub" style={{ marginTop: 10, marginBottom: 0 }}>
-          屏幕拼接处的接缝不触发。
-        </p>
       </Card>
 
       <Card title="触发区域">

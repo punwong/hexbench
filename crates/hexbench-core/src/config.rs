@@ -288,7 +288,7 @@ impl Default for LauncherSettings {
             folders: Vec::new(),
             root: String::new(),
             category_order: Vec::new(),
-            hidden_categories: vec!["__all__".to_string()],
+            hidden_categories: Vec::new(),
             sites: Vec::new(),
             web_enabled: true,
             // 默认留 90 秒：够把一段 AI 回答说完，又不至于一直占着内存。

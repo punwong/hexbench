@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import type { ReactNode } from "react";
 import {
+  Check,
   Crosshair,
   Gauge,
   Info,
@@ -593,7 +594,7 @@ export default function App() {
           <div className="page-head-side">
             {saveState !== "idle" && (
               <span className={`save-state ${saveState}`} aria-live="polite">
-                {saveState === "saving" ? "保存中…" : "已保存"}
+                {saveState === "saving" ? "保存中…" : <><Check size={14} aria-hidden />已保存</>}
               </span>
             )}
             {page === "overview" ? (

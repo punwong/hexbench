@@ -52,6 +52,12 @@
       }
 
       #tabs::-webkit-scrollbar { display: none; }
+      #tabs.more-left { --fade-start: transparent; }
+      #tabs.more-right { --fade-end: transparent; }
+      #tabs:is(.more-left, .more-right) {
+        mask-image: linear-gradient(to right, var(--fade-start, black), black 16px,
+          black calc(100% - 16px), var(--fade-end, black));
+      }
 
       /* 站点标签：和面板里的图标按钮同样的尺寸与圆角 */
       .tab { -webkit-app-region: no-drag;
@@ -161,8 +167,15 @@
           hint.className = "hint";
           hint.textContent = text;
           tabs.replaceChildren(hint);
+          updateOverflow();
         }
 
+        function updateOverflow() {
+          tabs.classList.toggle("more-left", tabs.scrollLeft > 1);
+          tabs.classList.toggle("more-right", tabs.scrollLeft + tabs.clientWidth < tabs.scrollWidth - 1);
+        }
+        tabs.addEventListener("scroll", updateOverflow, { passive: true });
+        new ResizeObserver(updateOverflow).observe(tabs);
         tabs.addEventListener("wheel", function (event) {
           if (!event.deltaY || tabs.scrollWidth <= tabs.clientWidth) return;
           event.preventDefault();
@@ -201,6 +214,7 @@
           if (tabs.children[focusIndex]) tabs.children[focusIndex].focus({ preventScroll: true });
           var current = tabs.querySelector(".active");
           if (current) current.scrollIntoView({ block: "nearest", inline: "nearest" });
+          updateOverflow();
         }
 
         function select(site) {

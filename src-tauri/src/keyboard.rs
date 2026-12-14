@@ -136,12 +136,18 @@ fn keyboard_visible(window: &tauri::WebviewWindow) -> bool {
 
 fn hide_keyboard_window(window: &tauri::WebviewWindow) {
     let _ = window.emit("keyboard-hidden", ());
-    let _ = window.hide();
+    // 显示走 SW_SHOWNOACTIVATE，tao 不知道键盘已显示。隐藏走同一套原生 API。
+    if let Ok(hwnd) = window.hwnd() {
+        hexbench_core::sys::hide_window(hwnd.0 as isize);
+    } else {
+        let _ = window.hide();
+    }
     if keyboard_visible(window) {
-        if let Ok(hwnd) = window.hwnd() {
-            hexbench_core::sys::hide_window(hwnd.0 as isize);
+        let _ = window.hide();
+        if keyboard_visible(window) {
+            log::warn!("keyboard: still visible after SW_HIDE and hide()");
+            return;
         }
-        log::warn!("keyboard: hide() 没生效，直接纠正窗口显示状态");
     }
     log::info!("keyboard: hidden");
 }

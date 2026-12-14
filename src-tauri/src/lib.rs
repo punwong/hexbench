@@ -49,6 +49,7 @@ mod settings_window;
 mod snap_guides;
 mod updater;
 mod watcher;
+mod web_layout;
 mod web_panel;
 mod webdav;
 
@@ -390,7 +391,12 @@ fn push_gestures_to_windows(_app: &AppHandle, settings: &hexbench_core::config::
 #[tauri::command(async)]
 fn save_config(patch: serde_json::Value, state: State<'_, AppState>, app: AppHandle) -> Result<(), String> {
     let (before, after) = state.update_settings(|live| {
-        let next = config::apply_patch(live, &patch)?;
+        let mut next = config::apply_patch(live, &patch)?;
+        // 重新指定停靠侧时，不让上一次拖动的位置覆盖本次选择。
+        if next.launcher.site_side != live.launcher.site_side {
+            next.launcher.site_w = 0;
+            next.launcher.site_h = 0;
+        }
         if next.notes.folder != live.notes.folder && !live.notes.pinned.is_empty() {
             return Err("更换便签目录前请先关闭桌面便签".into());
         }

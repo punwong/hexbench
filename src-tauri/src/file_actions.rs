@@ -313,6 +313,15 @@ fn run_file_drag(app: &AppHandle, label: &str, targets: &[PathBuf]) -> Result<u3
                     hexbench_core::sys::top_window_at(x, y).is_some_and(|hit| hit as isize == owner)
                 })
             {
+                // OLE 退出时焦点可能停在顶层 HWND。只修复面板内部投递，
+                // 不激活窗口，不从资源管理器或便签抢回焦点。
+                if label == "launcher" {
+                    if let Some(owner) = hwnd {
+                        if hexbench_core::sys::foreground_window() == owner {
+                            hexbench_core::sys::focus_webview(owner);
+                        }
+                    }
+                }
                 let (x, y) = match hwnd {
                     Some(hwnd) => hexbench_core::sys::screen_to_client(hwnd, x, y),
                     None => (x, y),

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import ReactDOM from "react-dom/client";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { Circle, Square, X } from "lucide-react";
+import { Circle, LockKeyhole, Square, X } from "lucide-react";
 import { MOD_VK, macroLabel, type MacroStep } from "./macros";
 import type { Config, KeyboardMacro } from "./types";
 import "./keyboard.css";
@@ -231,6 +231,7 @@ function Key({
         onPress(def);
       }}
     >
+      {state === "locked" && <LockKeyhole className="kb-lock-mark" aria-label="已锁定" size={11} strokeWidth={2.5} />}
       {def.shiftLabel ? (
         <span className="kb-face">
           <span className="kb-shift">{def.shiftLabel}</span>

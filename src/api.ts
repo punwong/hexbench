@@ -45,7 +45,7 @@ const demoConfig: Config = {
       folders: [],
       root: "",
       categoryOrder: [],
-      hiddenCategories: ["__all__"],
+      hiddenCategories: [],
       sites: [],
       webEnabled: true,
       siteKeepAliveSecs: 90,

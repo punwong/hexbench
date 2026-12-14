@@ -262,7 +262,7 @@ export function LauncherPage({
             {!webOn && (
               <p className="sub fieldset-note">启用内置网页后，这些选项才会生效。</p>
             )}
-          <Row label="网页窗口宽度" hint="占工作区宽度">
+          <Row label="网页窗口宽度" hint="按工作区宽度计算。并排空间不足时，网页会暂时缩窄。">
             <Slider
               value={config.launcher.siteWidthPercent ?? 24}
               min={10}
@@ -283,15 +283,16 @@ export function LauncherPage({
             />
           </Row>
 
-          <Row label="跟随快捷面板">
+          <Row label="跟随快捷面板" hint="打开时紧靠面板右侧，优先于记住的位置和大小。">
             <Toggle
               checked={config.launcher.siteFollowPanel ?? false}
               onChange={(value) => update({ launcher: { siteFollowPanel: value } })}
             />
           </Row>
 
-          <Row label="记住位置和大小" hint="关闭后，按设定的宽度和高度打开。">
+          <Row label="记住位置和大小" hint="保留手动调整的位置和大小。更改停靠侧后重新定位。">
             <Toggle
+              disabled={config.launcher.siteFollowPanel}
               checked={config.launcher.siteRememberPosition ?? true}
               onChange={(value) => update({ launcher: { siteRememberPosition: value } })}
             />
@@ -547,6 +548,7 @@ export function LauncherPage({
             />
           ) : (
             <SortableRows
+              showPath
               items={folders.map((folder) => ({
                 key: folder,
                 label: folderLabel(folder),

@@ -19,6 +19,7 @@ function SyncCard({ config }: { config: Config }) {
   const [user, setUser] = useState(config.sync.username);
   const [pass, setPass] = useState("");
   const [status, setStatus] = useState("");
+  const [failure, setFailure] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   // 上传 / 拉取都是一键覆盖：先问一句，并写明会覆盖哪一边。
   const [ask, setAsk] = useState<null | "push" | "pull">(null);
@@ -30,12 +31,14 @@ function SyncCard({ config }: { config: Config }) {
 
   const run = async (label: string, action: () => Promise<string | void>) => {
     setBusy(true);
+    setFailure([]);
     setStatus(`${label}…`);
     try {
       const message = await action();
       setStatus(typeof message === "string" ? message : `${label}成功`);
     } catch (reason) {
-      setStatus(String(reason));
+      setStatus("");
+      setFailure(String(reason).split("\n"));
     } finally {
       setBusy(false);
     }
@@ -101,12 +104,19 @@ function SyncCard({ config }: { config: Config }) {
           type="button"
           className="btn"
           disabled={busy}
-          onClick={() => run("保存", async () => (await remember(), await syncSave(url, user, pass, true)))}
+          onClick={() => run("保存", remember)}
         >
           保存
         </button>
       </div>
-      {status && <p className="sub" style={{ marginBottom: 0 }}>{status}</p>}
+      {status && <p className="sub" role="status" style={{ marginBottom: 0 }}>{status}</p>}
+      {failure.length > 0 && <div className="sync-error" role="alert">
+        {failure[0]}
+        {failure.length > 1 && <details>
+          <summary>查看错误详情</summary>
+          <code className="selectable">{failure.slice(1).join("\n")}</code>
+        </details>}
+      </div>}
       <ConfirmDialog
         open={ask !== null}
         title={ask === "pull" ? "用云端配置覆盖本机？" : "用本机配置覆盖云端？"}

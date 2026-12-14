@@ -246,9 +246,13 @@ body {
   opacity: 0.85;
 }
 
-/* 锁定的修饰键：实心底色之外加一圈描边，和「待按」区分开。 */
-.kb-key-locked {
-  box-shadow: inset 0 0 0 2px var(--kb-key-hot);
+/* 待按使用浅色描边，持续锁定使用实色和锁标记。 */
+.kb-key-mod { position: relative; }
+.kb-lock-mark {
+  position: absolute;
+  top: 3px;
+  right: 4px;
+  pointer-events: none;
 }
 
 /* 已按下的修饰键不能被悬停的浅色盖掉：悬停只给一圈描边，
@@ -256,16 +260,15 @@ body {
 .kb-key-armed,
 .kb-key-armed:hover,
 .kb-key-armed:active {
-  background: var(--kb-accent);
-  color: var(--kb-accent-text);
-}
-
-.kb-key-armed:hover {
-  box-shadow: 0 0 0 2px var(--kb-key-hot);
+  background: color-mix(in srgb, var(--kb-accent) 18%, var(--kb-bg));
+  color: var(--kb-accent);
+  box-shadow: inset 0 0 0 2px var(--kb-accent);
 }
 
 .kb-key-armed.kb-key-locked {
-  box-shadow: inset 0 0 0 2px var(--kb-key-hot);
+  background: var(--kb-accent);
+  color: var(--kb-accent-text);
+  box-shadow: none;
 }
 
 .kb-key-armed.kb-key-locked:hover {
@@ -342,6 +345,5 @@ body {
 .kb-key:active:not(.kb-key-blank) { box-shadow: inset 0 0 0 2px var(--kb-accent); }
 .kb-key-mod:not(.kb-key-armed) { background: color-mix(in srgb,var(--kb-text) 7%,var(--kb-key)); }
 .kb-key-mod:hover:not(.kb-key-armed) { background: var(--kb-key-hot); }
-.kb-key-locked { text-decoration: underline; text-underline-offset: 4px; }
 .kb-recorded { font-variant-numeric: tabular-nums; }
 @media (prefers-reduced-motion: reduce) { * { transition-duration: 1ms !important; } }

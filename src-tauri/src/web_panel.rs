@@ -1,4 +1,11 @@
+use super::web_layout::{Dock, Rect, arrange};
 use super::*;
+
+// Programmatic placement is not a manual resize. Keep the preferred width
+// when a narrow display temporarily forces a smaller web window.
+static LAST_WEB_RECT: Mutex<Option<Rect>> = Mutex::new(None);
+static PLACING: AtomicBool = AtomicBool::new(false);
+static FITTED_PANEL: Mutex<Option<PhysicalSize<u32>>> = Mutex::new(None);
 
 // A native child can fail after Tauri has already registered its label. Use a
 // fresh label on recreation and only confirm readiness from a page callback.
@@ -67,22 +74,24 @@ pub(super) fn ensure_web_window(app: &AppHandle) -> Result<tauri::WebviewWindow,
         return Ok(existing);
     }
     let (cursor_x, cursor_y) = hexbench_core::sys::cursor_position();
-    let (_x, _y, _w, area_h) =
+    let (_, top, _, bottom) =
         hexbench_core::sys::work_area_at(cursor_x, cursor_y).unwrap_or((0, 0, 1920, 1080));
     // 工作区高度是物理像素，inner_size 要逻辑值。
-    let area_h = area_h as f64 / scale_at_cursor(app);
+    let area_h = (bottom - top) as f64 / scale_at_cursor(app);
     let height = (area_h * 0.85).max(320.0);
-    let built = tauri::WebviewWindowBuilder::new(app, WEB_PANEL, tauri::WebviewUrl::App("web.html".into()))
-        .title("网页")
-        .additional_browser_args(WEBVIEW_ARGS)
-        .inner_size(WEB_COLUMN_WIDTH, height)
-        .decorations(false)
-        .resizable(true)
-        .always_on_top(true)
-        .skip_taskbar(true)
-        .visible(false)
-        .build()
-        .map_err(|error| format!("开不了网页窗口：{error}"))?;
+    let built =
+        tauri::WebviewWindowBuilder::new(app, WEB_PANEL, tauri::WebviewUrl::App("web.html".into()))
+            .title("网页")
+            .additional_browser_args(WEBVIEW_ARGS)
+            .inner_size(WEB_COLUMN_WIDTH, height)
+            .decorations(false)
+            .shadow(false)
+            .resizable(true)
+            .always_on_top(true)
+            .skip_taskbar(true)
+            .visible(false)
+            .build()
+            .map_err(|error| format!("开不了网页窗口：{error}"))?;
     // 存下句柄：这个窗口实体不会出现在 get_webview_window 的查找结果里
     if let Ok(mut held) = WEB_WINDOW.lock() {
         *held = Some(built.clone());
@@ -116,6 +125,7 @@ pub(super) fn place_web_window(app: &AppHandle, web: &tauri::WebviewWindow) {
         // 拖动保存的几何：关掉「记住位置」或改了百分比都不算数
         let saved = (launcher.site_remember_position
             && launcher.site_w > 0
+            && launcher.site_h > 0
             && launcher.site_pct_w == pct_w
             && launcher.site_pct_h == pct_h)
             .then_some((
@@ -132,65 +142,111 @@ pub(super) fn place_web_window(app: &AppHandle, web: &tauri::WebviewWindow) {
             saved,
         )
     };
-    let (cursor_x, cursor_y) = hexbench_core::sys::cursor_position();
-    let (area_x, area_y, area_w, area_h) =
-        hexbench_core::sys::work_area_at(cursor_x, cursor_y).unwrap_or((0, 0, 1920, 1080));
-    // 工作区是物理像素；下面算出的宽高 / 位置都交给 LogicalSize / LogicalPosition，
-    // 所以先按光标所在屏幕的缩放换成逻辑值。不换算的话 150% 下右边贴边放出来的
-    // 网页窗口左边缘会落到屏幕外，整个窗口看不见。
-    let scale = scale_at_cursor(app);
-    let area_x = area_x as f64 / scale;
-    let area_y = area_y as f64 / scale;
-    let area_w = area_w as f64 / scale;
-    let area_h = area_h as f64 / scale;
-    let pct_width = (area_w * width_percent as f64 / 100.0).max(240.0);
-    let pct_height = (area_h * height_percent as f64 / 100.0).max(240.0);
-
-    // 优先级：跟随面板 > 记住的拖动结果 > 固定贴一侧
-    let (width, height, left, top) = if follow {
-        let (left, top) = match app.get_webview_window("launcher") {
-            Some(panel) => {
-                let scale = panel.scale_factor().unwrap_or(1.0);
-                match (panel.outer_position(), panel.inner_size()) {
-                    (Ok(position), Ok(size)) => (
-                        (position.x as f64 / scale + size.width as f64 / scale + 8.0).round(),
-                        (position.y as f64 / scale).round(),
-                    ),
-                    _ => (area_x, area_y),
-                }
+    let panel = app.get_webview_window("launcher");
+    let panel_rect = panel.as_ref().and_then(|window| {
+        let pos = window.outer_position().ok()?;
+        let size = window.outer_size().ok()?;
+        Some(Rect {
+            x: pos.x,
+            y: pos.y,
+            w: size.width as i32,
+            h: size.height as i32,
+        })
+    });
+    let (x, y) = panel_rect
+        .map(Rect::center)
+        .unwrap_or_else(hexbench_core::sys::cursor_position);
+    let panel_area = hexbench_core::sys::work_area_at(x, y).unwrap_or((0, 0, 1920, 1080));
+    let mut edges = panel_area;
+    let mut scale = app
+        .monitor_from_point(x as f64, y as f64)
+        .ok()
+        .flatten()
+        .map(|m| m.scale_factor())
+        .unwrap_or(1.0);
+    let dock = if follow {
+        Dock::Follow
+    } else if let Some((sx, sy, sw, sh)) = saved {
+        // Preserve a window the user moved to another connected display.
+        let cx = ((sx as f64 + sw / 2.0) * scale).round() as i32;
+        let cy = ((sy as f64 + sh / 2.0) * scale).round() as i32;
+        if hexbench_core::sys::point_on_monitor(cx, cy) {
+            edges = hexbench_core::sys::work_area_at(cx, cy).unwrap_or(panel_area);
+            if let Ok(Some(monitor)) = app.monitor_from_point(cx as f64, cy as f64) {
+                scale = monitor.scale_factor();
             }
-            None => (area_x, area_y),
-        };
-        (pct_width, pct_height, left, top)
-    } else if let Some((saved_x, saved_y, saved_w, saved_h)) = saved {
-        // 用户拖过：位置和大小都按他拖出来的来
-        (saved_w, saved_h, saved_x as f64, saved_y as f64)
+        }
+        Dock::Remembered
     } else if side == "left" {
-        (
-            pct_width,
-            pct_height,
-            area_x,
-            area_y + (area_h - pct_height) / 2.0,
-        )
+        Dock::Left
     } else {
-        (
-            pct_width,
-            pct_height,
-            area_x + area_w - pct_width,
-            area_y + (area_h - pct_height) / 2.0,
-        )
+        Dock::Right
     };
-
-    let _ = web.set_size(tauri::LogicalSize::new(width, height));
-    let _ = web.set_position(tauri::LogicalPosition::new(left, top));
-    reflow_site_page(app, width, height);
-    log::info!("web: placed at {left},{top} {width}x{height} follow={follow}");
-    store_web_geometry(
-        app,
-        left.round() as i32,
-        top.round() as i32,
-        width.round() as u32,
-        height.round() as u32,
+    let area = Rect::from_edges(edges);
+    let pixels = |value: f64| (value * scale).round() as i32;
+    // set_size takes the client size, set_position takes the outer origin.
+    let frame = match (web.outer_size(), web.inner_size()) {
+        (Ok(outer), Ok(inner)) => {
+            let ratio = scale / web.scale_factor().unwrap_or(scale);
+            let inset = |a: u32, b: u32| (a.saturating_sub(b) as f64 * ratio).round() as i32;
+            (
+                inset(outer.width, inner.width),
+                inset(outer.height, inner.height),
+            )
+        }
+        _ => (0, 0),
+    };
+    let mut requested = Rect {
+        x: area.x,
+        y: area.y,
+        w: ((area.w as f64 * width_percent as f64 / 100.0).round() as i32).max(pixels(240.0)),
+        h: ((area.h as f64 * height_percent as f64 / 100.0).round() as i32).max(pixels(240.0)),
+    };
+    if let Some((sx, sy, sw, sh)) = saved.filter(|_| dock == Dock::Remembered) {
+        requested = Rect {
+            x: pixels(sx as f64),
+            y: pixels(sy as f64),
+            w: pixels(sw),
+            h: pixels(sh),
+        };
+    }
+    requested.w = requested.w.saturating_add(frame.0);
+    requested.h = requested.h.saturating_add(frame.1);
+    let mut same_screen = panel_rect.filter(|_| edges == panel_area);
+    // A manually enlarged panel may take up the entire work area after a
+    // monitor change. Reserve a usable column while respecting its minimum.
+    if let Some(p) = &mut same_screen {
+        let limit = (area.w - pixels(248.0) - frame.0).max(pixels(520.0));
+        p.w = p.w.min(limit);
+        p.h = p.h.min(area.h.max(pixels(320.0)));
+        p.x = p.x.clamp(area.x, (area.x + area.w - p.w).max(area.x));
+        p.y = p.y.clamp(area.y, (area.y + area.h - p.h).max(area.y));
+    }
+    let (adjusted, target) = arrange(area, same_screen, requested, dock, pixels(8.0));
+    if let (Some(window), Some(p), Some(original)) = (panel, adjusted, panel_rect) {
+        if (p.w, p.h) != (original.w, original.h) {
+            let size = PhysicalSize::new(p.w as u32, p.h as u32);
+            let _ = window.set_size(size);
+            *FITTED_PANEL.lock().unwrap_or_else(|e| e.into_inner()) = Some(size);
+        }
+        if p != original {
+            let _ = window.set_position(PhysicalPosition::new(p.x, p.y));
+        }
+    }
+    let width = (target.w - frame.0).max(1);
+    let height = (target.h - frame.1).max(1);
+    PLACING.store(true, Ordering::Release);
+    let _ = web.set_position(PhysicalPosition::new(target.x, target.y));
+    let _ = web.set_size(PhysicalSize::new(width as u32, height as u32));
+    *LAST_WEB_RECT.lock().unwrap_or_else(|e| e.into_inner()) = Some(Rect {
+        w: width,
+        h: height,
+        ..target
+    });
+    PLACING.store(false, Ordering::Release);
+    reflow_site_page(app, width as f64 / scale, height as f64 / scale);
+    log::info!(
+        "web: placed outer={target:?} client={width}x{height} panel={adjusted:?} follow={follow}"
     );
 }
 
@@ -217,6 +273,9 @@ pub(super) fn store_web_geometry(app: &AppHandle, x: i32, y: i32, w: u32, h: u32
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         let launcher = &mut shared.config.launcher;
+        if !launcher.site_remember_position || launcher.site_follow_panel {
+            return;
+        }
         launcher.site_x = x;
         launcher.site_y = y;
         launcher.site_w = w;
@@ -234,10 +293,27 @@ pub(super) fn store_web_geometry(app: &AppHandle, x: i32, y: i32, w: u32, h: u32
 
 /// 按窗口当前实际位置和大小写一次配置（收起/摆放后调用最可靠）。
 pub(super) fn store_current_web_geometry(window: &tauri::WebviewWindow) {
+    if PLACING.load(Ordering::Acquire) || !window.is_visible().unwrap_or(false) {
+        return;
+    }
     let scale = window.scale_factor().unwrap_or(1.0);
     let (Ok(position), Ok(size)) = (window.outer_position(), window.inner_size()) else {
         return;
     };
+    let current = Rect {
+        x: position.x,
+        y: position.y,
+        w: size.width as i32,
+        h: size.height as i32,
+    };
+    if LAST_WEB_RECT
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .replace(current)
+        == Some(current)
+    {
+        return;
+    }
     store_web_geometry(
         window.app_handle(),
         (position.x as f64 / scale).round() as i32,
@@ -254,15 +330,17 @@ fn remember_web_geometry(window: &tauri::WebviewWindow) {
         return;
     }
     let scale = window.scale_factor().unwrap_or(1.0);
-    let (Ok(position), Ok(size)) = (window.outer_position(), window.inner_size()) else {
+    let Ok(size) = window.inner_size() else {
         return;
     };
-    let x = (position.x as f64 / scale).round() as i32;
-    let y = (position.y as f64 / scale).round() as i32;
-    let w = (size.width as f64 / scale).round() as u32;
-    let h = (size.height as f64 / scale).round() as u32;
-    // 拖边角时子网页要跟着变，否则看起来像卡住了
-    reflow_site_page(window.app_handle(), w as f64, h as f64);
+    reflow_site_page(
+        window.app_handle(),
+        size.width as f64 / scale,
+        size.height as f64 / scale,
+    );
+    if PLACING.load(Ordering::Acquire) {
+        return;
+    }
 
     // 拖动过程会持续触发，落盘做 800ms 防抖
     static LAST_SAVE: AtomicU64 = AtomicU64::new(0);
@@ -275,27 +353,7 @@ fn remember_web_geometry(window: &tauri::WebviewWindow) {
     }
     LAST_SAVE.store(now, Ordering::Relaxed);
 
-    let handle = window.app_handle().clone();
-    {
-        let state = handle.state::<AppState>();
-        let mut shared = state
-            .shared
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let launcher = &mut shared.config.launcher;
-        launcher.site_x = x;
-        launcher.site_y = y;
-        launcher.site_w = w;
-        launcher.site_h = h;
-        launcher.site_pct_w = launcher.site_width_percent.clamp(10, 90);
-        launcher.site_pct_h = launcher.site_height_percent.clamp(20, 100);
-    }
-    let state = handle.state::<AppState>();
-    if let Err(error) = state.persist_current() {
-        log::warn!("web: save geometry failed: {error}");
-    } else {
-        log::info!("web: geometry saved {w}x{h} at {x},{y}");
-    }
+    store_current_web_geometry(window);
 }
 
 /// 记下用户拖出来的面板尺寸（收起时调用最可靠）。
@@ -304,6 +362,14 @@ pub(super) fn store_panel_size(window: &tauri::WebviewWindow) {
     let Ok(size) = window.inner_size() else {
         return;
     };
+    if FITTED_PANEL
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .take()
+        == Some(size)
+    {
+        return;
+    }
     let width = (size.width as f64 / scale).round() as u32;
     let height = (size.height as f64 / scale).round() as u32;
     if width < 240 || height < 160 {
@@ -485,7 +551,10 @@ fn open_site(app: &AppHandle, url: String) -> Result<(), String> {
                 }
             }),
         tauri::LogicalPosition::new(1.0, WEB_TOOLBAR),
-        tauri::LogicalSize::new((width - 2.0).max(80.0), (height - WEB_TOOLBAR - 1.0).max(80.0)),
+        tauri::LogicalSize::new(
+            (width - 2.0).max(80.0),
+            (height - WEB_TOOLBAR - 1.0).max(80.0),
+        ),
     );
     let page = match result {
         Ok(page) => page,
