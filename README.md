@@ -6,7 +6,7 @@ Windows 11 桌面效率工具集。三个工具共用一套设置：鼠标推到
 - 技术栈：Tauri 2 + React 19 + Rust
 - 许可：MIT
 
-[English](README.en.md) · [更新日志](docs/CHANGELOG.md)
+[English](README.en.md) · [更新日志](docs/CHANGELOG.md) · [隐私政策](PRIVACY.md#中文)
 
 ---
 
@@ -32,7 +32,7 @@ Windows 11 桌面效率工具集。三个工具共用一套设置：鼠标推到
 
 安装后程序常驻托盘，不占任务栏。第一次启动会打开主界面并显示一次使用引导。
 
-仓库里的 `winget/manifests` 是待提交的 winget 清单，目前尚未合并到 winget-pkgs，暂不支持 `winget install`。
+仓库里的 `winget/manifests` 已[提交至 winget-pkgs](https://github.com/microsoft/winget-pkgs/pull/460910)，目前仍在审核，暂不支持 `winget install`。
 
 ---
 
@@ -177,20 +177,19 @@ Windows 11 桌面效率工具集。三个工具共用一套设置：鼠标推到
 | `notes` | 便签开关、目录、发送后回车、钉在桌面的便签 |
 | `gestures` | 手势开关、方向、触发距离、轨迹 |
 | `desktop` | 桌面格子开关、吸附、可见性、每个格子的位置和视图 |
-| `sync` | WebDAV 地址、用户名 |
+| `sync` | WebDAV 地址、用户名、加密后的密码和同步时间 |
 | `updates` | 更新检查与忽略版本 |
 | `ui` | 主题、语言、引导状态 |
 
-写入采用 `config.json.tmp` → 替换 → 保留 `config.json.bak`，读取失败时回退备份。WebDAV 密码单独保存在 `credentials.bin`，用 Windows DPAPI 加密，不进 `config.json`。
+写入采用 `config.json.tmp` → 替换 → 保留 `config.json.bak`，读取失败时回退备份。WebDAV 密码由 Windows DPAPI 加密后保存在 `config.json` 的 `sync.password` 字段。其他设置是可读的 JSON，请妥善保管配置及备份。
 
 ### 配置同步（WebDAV）
 
 设置 → 通用 → 配置同步：
 
-- 填写 WebDAV 地址、用户名、密码，「测试连接」确认可用后保存
-- 「上传配置」把本机设置写到云端，「拉取配置」用云端设置覆盖本机；两边都会先确认
-- 可选启动时自动拉取；下载前比较时间戳，不静默覆盖较新的本机配置
-- 密码本机加密保存，不会上传；显示器坐标和每屏开关不参与同步，换机器不会错位
+- 填写可信的 HTTPS 地址、用户名和密码，点击「测试连接」。测试和同步都会向指定服务器发送认证凭据
+- 手动选择「上传配置」或「拉取配置」并确认。上传会覆盖远端的 `hexbench-config.json`，拉取会将远端设置应用到本机
+- 上传前会清空密码字段，配置仍包含 WebDAV 地址、用户名、路径、网址和显示器布局等信息。便签正文、图片和文件使用记录不随配置上传。详见[隐私政策](PRIVACY.md#中文)
 - 兼容坚果云、Nextcloud、ownCloud、群晖、InfiniCLOUD 等标准 WebDAV 服务
 
 ---
@@ -202,7 +201,7 @@ Windows 11 桌面效率工具集。三个工具共用一套设置：鼠标推到
 - 点「更新」后静默安装并自动重启；不想装就点右侧 × 忽略这个版本
 - 也可以随时在「关于 → 检查更新」手动检查
 
-更新地址固定为 `https://github.com/punwong/hexbench/releases/latest/download/latest.json`，安装包用 minisign 校验。需要镜像时 fork 后修改 `updates.endpoint`。
+默认更新地址为 `https://github.com/punwong/hexbench/releases/latest/download/latest.json`，安装包用 minisign 校验。需要镜像时可在配置中设置 `updates.endpoint`。
 
 ---
 
@@ -212,7 +211,7 @@ Windows 11 桌面效率工具集。三个工具共用一套设置：鼠标推到
 
 **热键没反应？** 组合键可能被别的程序占用，到「应用 → 热键」重新设置，注册失败时界面会提示。
 
-**配置在哪？怎么备份？** `%APPDATA%\io.github.hexbench\config.json`，需要连同 `credentials.bin` 一起备份；也可以用 WebDAV 同步。
+**配置在哪？怎么备份？** 备份 `%APPDATA%\io.github.hexbench\config.json`，也可以用 WebDAV 同步设置。换电脑后请重新输入 WebDAV 密码。便签和图片需要单独备份。
 
 **便签存在哪？** 默认 `文档\HexBench 收藏`，每条一个 `.md` 文件。
 

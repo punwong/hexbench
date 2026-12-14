@@ -6,7 +6,7 @@ A small tray-resident toolbox for Windows 11. Three tools share one set of setti
 - Stack: Tauri 2 + React 19 + Rust
 - License: MIT
 
-[中文文档](README.md) · [Changelog](docs/CHANGELOG.md)
+[中文文档](README.md) · [Changelog](docs/CHANGELOG.md) · [Privacy policy](PRIVACY.md#english)
 
 ---
 
@@ -32,7 +32,7 @@ Download the latest installer from [Releases](https://github.com/punwong/hexbenc
 
 HexBench lives in the notification area. The first launch opens the settings window with a short onboarding dialog.
 
-`winget/manifests` holds manifests that have not been merged into winget-pkgs yet, so `winget install` is not available.
+The [WinGet submission](https://github.com/microsoft/winget-pkgs/pull/460910) for the files in `winget/manifests` is under review. Installation via `winget install` is still pending.
 
 ---
 
@@ -177,20 +177,19 @@ There is a single source of truth: `%APPDATA%\io.github.hexbench\config.json`. C
 | `notes` | Notes switch, folder, send-Enter, pinned notes |
 | `gestures` | Switch, direction, trigger distance, trail |
 | `desktop` | Fences switch, snapping, visibility, per-fence geometry and view |
-| `sync` | WebDAV URL and user name |
+| `sync` | WebDAV URL, username, encrypted password and sync timestamps |
 | `updates` | Update checking and dismissed versions |
 | `ui` | Theme, language, onboarding state |
 
-Writes go through `config.json.tmp`, replace the file and keep a `config.json.bak`; a failed read falls back to the backup. The WebDAV password is kept separately in `credentials.bin`, encrypted with Windows DPAPI.
+Writes go through `config.json.tmp` and keep a backup in `config.json.bak` for recovery. Windows DPAPI protects the WebDAV password stored in `config.json` under `sync.password`. Other settings are readable JSON. Keep the configuration and backups private.
 
 ### Config sync (WebDAV)
 
 Settings → General → Config sync:
 
-- Enter the WebDAV URL, user name and password, use **Test connection**, then save
-- **Upload config** writes this machine's settings to the server; **Pull config** replaces them with the server's copy. Both ask for confirmation
-- Optional auto-pull at startup; timestamps are compared first, so a newer local config is not overwritten silently
-- The password is encrypted locally and never uploaded; monitor coordinates and per-monitor switches are not synced, so another machine cannot end up misconfigured
+- Enter a trusted HTTPS URL, username and password, then select **Test connection**. Testing and syncing send authentication credentials to the selected server
+- Choose **Upload config** or **Pull config** and confirm. Uploading replaces the remote `hexbench-config.json`. Pulling applies the remote settings locally
+- Uploads clear the password field but include the WebDAV address, username, paths, URLs and display layouts. Separate notes, images and file usage records stay out of the upload. See the [privacy policy](PRIVACY.md#english)
 - Works with standard WebDAV servers such as Nextcloud, ownCloud, Synology, InfiniCLOUD and nutstore
 
 ---
@@ -202,7 +201,7 @@ Settings → General → Config sync:
 - **Update** installs silently and restarts the app; the × next to it dismisses that version
 - **About → Check for updates** runs a check on demand
 
-The endpoint is fixed to `https://github.com/punwong/hexbench/releases/latest/download/latest.json`, and the installer is verified with minisign. For a mirror, fork the project and change `updates.endpoint`.
+The default endpoint is `https://github.com/punwong/hexbench/releases/latest/download/latest.json`. The installer is verified with minisign. To use a mirror, set `updates.endpoint` in the configuration.
 
 ---
 
@@ -212,7 +211,7 @@ The endpoint is fixed to `https://github.com/punwong/hexbench/releases/latest/do
 
 **A hotkey does nothing.** Another program may own the combination; set it again under App → Hotkeys. Registration failures are reported in the UI.
 
-**Where is the config, and how do I back it up?** `%APPDATA%\io.github.hexbench\config.json`, together with `credentials.bin`. WebDAV sync is the other option.
+**Where is the config, and how do I back it up?** Back up `%APPDATA%\io.github.hexbench\config.json` or sync settings via WebDAV. Enter the WebDAV password again on a new PC. Back up notes and images separately.
 
 **Where are notes stored?** `Documents\HexBench 收藏` by default, one `.md` per note.
 
