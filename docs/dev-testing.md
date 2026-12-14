@@ -323,7 +323,7 @@ cargo test -p hexbench-core --test file_ops -- --test-threads=1 --nocapture
 | --- | --- |
 | `debug_native_state` | 列出原生格子的窗口：`hwnd` / `visible` / `topmost` / `behind_desktop` / `rect`。 |
 | `debug_native_drop_target` | 按 OLE 回调相同的规则计算落点（只计算，不移动）：传入格子 id 和客户区物理坐标，返回该点下方的目录。用于回归验证滚动后落点错误的问题。 |
-| `debug_drop_targets` | 面板侧拖放目标的登记线程：`label` / `hwnd` / `registered_tid` / `owner_tid` / `main`。**`main=true` 表示登记正确**。 |
+| `debug_drop_targets` | 快捷面板和桌面便签的拖放目标登记线程：`label` / `hwnd` / `registered_tid` / `owner_tid` / `main`。**`main=true` 表示登记正确**。 |
 
 真实的 OLE 拖拽无法在脚本中发起，但可以用 `mouse_event` + `SetCursorPos` 模拟：资源管理器自行进入 `DoDragDrop`，格子收到的是真实 OLE 回调（日志 `drag: enter` → `drop`）。
 该方式需要人工确定坐标，因此未纳入回归脚本。编写脚本时应先按 Win+D 露出桌面（被窗口覆盖时会拖动该窗口），落点取格子的 `pixelX/pixelY` 中心。
@@ -376,6 +376,8 @@ cargo test -p hexbench-core drop_target
   旧配置里的 `phrases` 段读入后不报错、下次保存自动消失。
 
 ### 钉在桌面上的便签
+
+- 在面板收起和展开两种状态下从资源管理器拖入图片。每个 `note-*` 窗口在主线程登记自己和子窗口的拖放目标。用 `debug_drop_targets` 核对实际窗口、线程和销毁后的清理情况。完整操作见[独立机器复测 R6](agent-testing.md#r6-桌面便签真实拖图)。
 
 - 点卡片上的钉子 → 桌面出现一个 `note-N` 小窗（始终置顶、任务栏里没有），
   `config.json` 的 `notes.pinned` 里多一条 `{ id, label, x, y, w, h }`。再点一次钉子（或窗内
