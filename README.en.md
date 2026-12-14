@@ -3,7 +3,7 @@
 A small tray-resident toolbox for Windows 11. Three tools share one set of settings: switch virtual desktops by pushing the cursor to the screen edge, open a file panel with one hotkey, and pin folders to the desktop. The panel also carries notes, built-in web windows, and mouse gestures.
 
 - Platform: Windows 10 1809+ / Windows 11 (x64)
-- Stack: Tauri 2 + React 19 + Rust
+- Stack: Tauri 2 + React 18 + Rust
 - License: MIT
 
 [中文文档](README.md) · [Changelog](docs/CHANGELOG.md) · [Privacy policy](PRIVACY.md#english)
@@ -17,6 +17,8 @@ A small tray-resident toolbox for Windows 11. Three tools share one set of setti
 | Edge desktop | Push the cursor to the outermost screen edge to switch to the previous / next virtual desktop | Edge trigger; `Ctrl+Alt+Shift+P` to pause |
 | Quick launcher | Search, browse and move files, write notes, open web panels | `Alt+1` |
 | Desktop fences | Keep folders and drop buckets on the desktop | Tray menu, or Settings → Desktop fences |
+
+Press `Alt+3` to open the virtual keyboard and record shortcuts. The floating icon defaults to on for new settings. Existing off preferences are preserved.
 
 Also included: built-in web windows, right-drag gestures, a single hotkey registry, WebDAV config sync, silent background updates, run at login, and light/dark themes.
 
@@ -115,7 +117,7 @@ Fences are folder windows that sit on the desktop and stay out of the taskbar.
 
 Notes are for short text you retype often: email addresses, shipping details, support replies, snippets.
 
-- The **Notes** section on the left of the launcher; settings → Quick launcher → Notes also lists and clears them
+- Open **Notes** on the left of the launcher. To delete several notes, first unpin them and select the Markdown files under Settings → Quick launcher → Notes. Images and other attachments stay on disk.
 - Click a card to edit: title plus a Markdown body, saved as you type, `Ctrl+Z` to undo
 - Drop images on empty space to create a note, or on a card to append to that note
 - **Send** closes the panel, returns focus to the previous window and types the body out; images are skipped. **Copy images** puts a note's images on the clipboard as files
@@ -182,6 +184,8 @@ There is a single source of truth: `%APPDATA%\io.github.hexbench\config.json`. C
 | `ui` | Theme, language, onboarding state |
 
 Writes go through `config.json.tmp` and keep a backup in `config.json.bak` for recovery. Windows DPAPI protects the WebDAV password stored in `config.json` under `sync.password`. Other settings are readable JSON. Keep the configuration and backups private.
+
+If an older configuration still contains `phrases`, this development build archives the field as readable `hexbench-phrases-v2.json` in the settings directory. It stays local and is not imported as notes. When an existing archive differs, the original field stays in local settings and the existing file is preserved. Include these files when reviewing backups and deleting private data.
 
 ### Config sync (WebDAV)
 

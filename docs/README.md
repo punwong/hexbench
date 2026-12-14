@@ -6,6 +6,7 @@
 | --- | --- | --- |
 | [README.md](../README.md) / [README.en.md](../README.en.md) | 功能说明、配置项、安装与使用、开发与发布流程 | 用户、开发者 |
 | [CHANGELOG.md](CHANGELOG.md) | 各版本的变更记录 | 用户、开发者 |
+| [agent-testing.md](agent-testing.md) | 独立 Windows 机器回归验收与结果回传 | 测试人员、开发者 |
 | [dev-testing.md](dev-testing.md) | 自动化测试与手动验证使用的固定环境、测试数据和操作方法 | 开发者 |
 | [web-window-notes.md](web-window-notes.md) | 内置网页窗口的结构、摆放规则、配置项和实现约束 | 开发者 |
 
