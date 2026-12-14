@@ -21,11 +21,11 @@
 
 ## 代码结构
 
-实现位于 `src-tauri/src/lib.rs`。
+窗口与站点生命周期位于 `src-tauri/src/web_panel.rs`，快捷面板联动位于 `src-tauri/src/launcher_window.rs`。
 
 | 函数 | 作用 |
 | --- | --- |
-| `ensure_web_window` | 创建窗口，只在 `setup` 中调用一次，创建后立即隐藏 |
+| `ensure_web_window` | 复用已保存的窗口句柄，启动或从关闭切换到启用时预建隐藏窗口 |
 | `place_web_window` | 按配置摆放：跟随面板、使用记住的几何，或固定在一侧 |
 | `reflow_site_page` | 按窗口尺寸重新铺满子 WebView（顶栏以下区域） |
 | `remember_web_geometry` | 窗口移动或缩放后记录几何（800ms 防抖） |
@@ -62,7 +62,7 @@
 以下限制来自 WebView2 与 Tauri 当前的实现方式，修改相关代码时需要遵守。
 
 1. **窗口句柄需要自行保存。**
-   `get_webview_window("web")` 可能返回 `None`，即使 webview 注册成功且窗口可见。`build()` 的返回值是唯一可靠的句柄，需保存到 `static WEB_WINDOW: Mutex<Option<WebviewWindow>>`。
+   挂入子视图后，`get_webview_window("web")` 可能返回 `None`。显示、隐藏和自检均复用保存在 `WEB_WINDOW` 的句柄，避免再次创建同名窗口。
 
 2. **创建窗口必须在 `setup` 或独立线程中进行。**
    在同步命令里创建会导致 WebView2 死锁（[wry#583](https://github.com/tauri-apps/wry/issues/583)），表现为白屏。
@@ -79,8 +79,8 @@
 6. **隐藏和显示过程中会产生临时坐标。**
    `hide()` / `show()` 期间系统可能上报一次临时位置（例如 `130,130`）。若直接写入配置，下次呼出时窗口会出现在错误位置。写入前需用 `is_visible()` 判断，并在收起时按窗口实际几何再保存一次。
 
-7. **面板缩放后需要重新排布子 WebView。**
-   面板尺寸变化不会自动影响网页窗口内的子 WebView。面板 `Resized` 后防抖 220ms 再调用 `reflow_site_page`。
+7. **使用一致的浏览器进程参数。**
+   主窗口和网页子视图都要传入 `WEBVIEW_ARGS`。[微软 WebView2 文档](https://learn.microsoft.com/en-us/microsoft-edge/webview2/reference/win32/webview2-idl?view=webview2-1.0.4258.31)说明，共用浏览器进程的环境参数不一致可能导致 `ERROR_INVALID_STATE`（`0x8007139F`）。子视图按 `site-<序号>` 创建，首个导航回调超时后允许重新创建。仅 `page load finished` 表示收到了加载结束事件，网页是否正确渲染还要核对实际内容。
 
 8. **子 WebView 添加到 `Window` 而非 `WebviewWindow`。**
    需要通过 `web_panel.as_ref().window()` 取得底层 `Window` 后再调用 `add_child`。

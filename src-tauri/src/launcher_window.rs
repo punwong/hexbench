@@ -1,7 +1,5 @@
 use super::web_panel::{
-    LAUNCHER_WEB_MODE, SITE_WEBVIEW, WEB_PANEL_OPEN, close_site_window, place_site_window, place_web_window,
-    reflow_site_page, store_current_web_geometry, store_panel_size, sync_web_side, web_enabled_at,
-    web_window_handle,
+    close_site_window, store_current_web_geometry, store_panel_size, sync_web_side, web_window_handle,
 };
 use super::*;
 
@@ -122,9 +120,6 @@ pub(super) fn build_launcher(app: &AppHandle) -> Option<tauri::WebviewWindow> {
     // 这个窗口可能是在别的线程上创建的，拖放目标注册要求那线程也初始化过 OLE，
     // 否则外部拖进来的文件会被系统交给主窗口，而不是这里。
     hexbench_core::sys::init_ole();
-    // 新窗口就是全新的前端状态（网页没了、视图回到文件），
-    // 竖版标志必须跟着清掉，否则会出现「竖版空壳」。
-    LAUNCHER_WEB_MODE.store(false, Ordering::Relaxed);
     let built = WebviewWindowBuilder::new(app, "launcher", WebviewUrl::App("launcher.html".into()))
         .title("HexBench 快捷面板")
         .additional_browser_args(WEBVIEW_ARGS)
@@ -252,30 +247,6 @@ pub(super) fn build_launcher(app: &AppHandle) -> Option<tauri::WebviewWindow> {
             Err(error) => log::warn!("launcher: no hwnd: {error}"),
         }
     }
-    // 面板缩放时，网页窗口里的子 WebView 会错位（表现为半边空白）。
-    // 缩放结束后按网页窗口当前尺寸重排一次。
-    if let Some(window) = &built {
-        let probe = window.clone();
-        window.on_window_event(move |event| {
-            if !matches!(event, tauri::WindowEvent::Resized(_)) {
-                return;
-            }
-            let handle = probe.clone();
-            thread::spawn(move || {
-                thread::sleep(Duration::from_millis(220));
-                let app = handle.app_handle();
-                if let Some(web) = web_window_handle() {
-                    if web.is_visible().unwrap_or(false) {
-                        let scale = web.scale_factor().unwrap_or(1.0);
-                        if let Ok(size) = web.inner_size() {
-                            reflow_site_page(app, size.width as f64 / scale, size.height as f64 / scale);
-                        }
-                    }
-                }
-            });
-        });
-    }
-
     match built {
         Some(_) => log::info!("launcher: built in {} ms", started.elapsed().as_millis()),
         None => log::warn!("launcher: build failed"),
@@ -418,8 +389,6 @@ pub(super) fn reveal_launcher(window: &tauri::WebviewWindow, appearance: (bool, 
     place_launcher(window, appearance.0, appearance.1);
     op(0);
     LAUNCHER_SHOWN_AT.store(now_millis(), Ordering::Relaxed);
-    // 网页模式下窗口是竖版的：这时候再按配置的 50%×50% 摆一次，
-    // 网页仍按竖版矩形挂着，两边尺寸对不上就是「排版错位」。
     op(2);
     let _ = window.show();
     op(0);
@@ -432,54 +401,25 @@ pub(super) fn reveal_launcher(window: &tauri::WebviewWindow, appearance: (bool, 
             hexbench_core::sys::show_window(hwnd.0 as isize);
         }
     }
-    // 面板窗口是常驻的：页面只在第一次加载时播 CSS 动画。每次呼出都告诉
-    // 前端一声，入场动效才每次都播（不播也不影响功能）。
-    let _ = window.app_handle().emit("launcher-shown", ());
     // 每次呼出都同步一次主题：设置里改了颜色，常驻窗口要跟上。
     op(3);
     push_theme_to_windows(window.app_handle());
     op(0);
-    // 设置里开了内置网页：把预建好的网页窗口摆到右侧并显示
-    // （只 show，不在这里创建窗口——运行中建窗口会卡住面板）。
-    let mut web_ms = 0u128;
-    {
-        let app = window.app_handle();
-        let enabled = {
-            let state = app.state::<AppState>();
-            let shared = state
-                .shared
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            shared.config.launcher.web_enabled && !shared.config.launcher.sites.is_empty()
-        };
-        if enabled {
-            if let Some(web) = web_window_handle() {
-                let before = started.elapsed();
-                op(4);
-                place_web_window(app, &web);
-                op(0);
-                op(5);
-                let _ = web.show();
-                op(0);
-                WEB_PANEL_OPEN.store(true, Ordering::Relaxed);
-                web_ms = started.elapsed().saturating_sub(before).as_millis();
-            }
-        }
+    let app = window.app_handle();
+    let enabled = {
+        let state = app.state::<AppState>();
+        let shared = state.shared.lock().unwrap_or_else(|e| e.into_inner());
+        shared.config.launcher.web_enabled && !shared.config.launcher.sites.is_empty()
+    };
+    let before = started.elapsed();
+    op(7);
+    if let Err(error) = sync_web_side(app, enabled) {
+        log::warn!("web: show failed: {error}");
     }
+    let web_ms = started.elapsed().saturating_sub(before).as_millis();
     op(6);
     let _ = window.set_focus();
     op(0);
-    // 之前开着网页面板的话，跟着一起回来（页面没重新加载）。
-    // 之前开着网页区的话，跟着一起恢复（子 WebView 留在窗口里，不重新加载）。
-    let mut sync_ms = 0u128;
-    if WEB_PANEL_OPEN.load(Ordering::Relaxed) && web_enabled_at(window.app_handle()) {
-        let before = started.elapsed();
-        let handle = window.app_handle().clone();
-        op(7);
-        let _ = sync_web_side(&handle, true);
-        op(0);
-        sync_ms = started.elapsed().saturating_sub(before).as_millis();
-    }
     // Windows 的前台锁会吞掉单纯的 show+focus，必须走 force_foreground，
     // 否则按完快捷键打不了字。
     // show() 只是排进事件循环，此刻窗口可能还没真正绘制出来；延迟一点再抢
@@ -498,21 +438,11 @@ pub(super) fn reveal_launcher(window: &tauri::WebviewWindow, appearance: (bool, 
             op(0);
         });
     });
-    // 网页窗口跟着面板一起回来：页面还在里面，不会重新加载。
-    // 内置网页被关掉时不能跟着弹：它是个 always_on_top 的窗口，会压在面板上。
-    if web_enabled_at(window.app_handle()) {
-        if let Some(site) = window.app_handle().get_webview_window(SITE_WEBVIEW) {
-            op(8);
-            place_site_window(window, &site);
-            let _ = site.show();
-            op(0);
-        }
-    }
     op(9);
     let _ = window.app_handle().emit("launcher-shown", ());
     op(0);
     log::info!(
-        "launcher: shown (show={}ms web={web_ms}ms sync={sync_ms}ms total={}ms)",
+        "launcher: shown (show={}ms web={web_ms}ms total={}ms)",
         after_show.as_millis(),
         started.elapsed().as_millis()
     );
@@ -568,10 +498,7 @@ fn show_launcher(app: &AppHandle) {
 
 pub(super) fn hide_launcher(app: &AppHandle, reason: &str) {
     let started = Instant::now();
-    log::info!(
-        "launcher: hide ({reason}, site_open={})",
-        app.get_webview_window(SITE_WEBVIEW).is_some()
-    );
+    log::info!("launcher: hide ({reason})");
     if let Some(window) = app.get_webview_window("launcher") {
         // 已经藏起来了就不要再存一次尺寸、再写一遍配置：连续呼出呼入时
         // 这里会被失焦事件连续触发，重复写盘只是白白抖硬盘。
@@ -608,9 +535,6 @@ pub(super) fn hide_launcher(app: &AppHandle, reason: &str) {
             );
         }
     }
-    // 网页面板跟着面板一起收起：页面继续跑，但不再挡在前台。
-    // 用句柄隐藏：这个窗口会从注册表消失，查不到。
-    // 网页是面板窗口里的子 WebView，跟着窗口一起隐藏，不用单独处理。
     op(15);
     let keep = app
         .state::<AppState>()
@@ -628,8 +552,12 @@ pub(super) fn hide_launcher(app: &AppHandle, reason: &str) {
         return;
     }
     let handle = app.clone();
+    let shown = LAUNCHER_SHOWN_AT.load(Ordering::Relaxed);
     thread::spawn(move || {
         thread::sleep(Duration::from_secs(keep as u64));
+        if shown != LAUNCHER_SHOWN_AT.load(Ordering::Relaxed) {
+            return;
+        }
         let visible = handle
             .get_webview_window("launcher")
             .map(|window| panel_visible(&window).unwrap_or(false))

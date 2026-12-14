@@ -170,6 +170,22 @@ pub(super) fn open_main_now(app: &AppHandle) {
             let watchdog = window.clone();
             thread::spawn(move || {
                 thread::sleep(Duration::from_millis(2500));
+                // A cold Vite server may not yet be serving the module graph.
+                // Retry once, only in dev and only while this window is still waiting.
+                if tauri::is_dev()
+                    && !page_shown.load(Ordering::SeqCst)
+                    && !watchdog.is_visible().unwrap_or(true)
+                {
+                    thread::sleep(Duration::from_millis(2500));
+                    if !page_shown.load(Ordering::SeqCst) && !watchdog.is_visible().unwrap_or(true) {
+                        log::warn!("main: dev page still pending, retrying once");
+                        if let Err(error) = watchdog.reload() {
+                            log::warn!("main: dev reload failed: {error}");
+                        } else {
+                            thread::sleep(Duration::from_secs(5));
+                        }
+                    }
+                }
                 // 页面就绪过（窗口可能已经被用户关掉）：兜底不该把它再弹出来。
                 if page_shown.load(Ordering::SeqCst) {
                     return;

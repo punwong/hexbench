@@ -1,69 +1,48 @@
 use super::*;
 
-/// 独立网页窗口的标签。
-pub(super) const SITE_WEBVIEW: &str = "site";
+// A native child can fail after Tauri has already registered its label. Use a
+// fresh label on recreation and only confirm readiness from a page callback.
+static NEXT_SITE: AtomicU64 = AtomicU64::new(1);
+static ACTIVE_SITE: AtomicU64 = AtomicU64::new(0);
+static LOADED_SITE: AtomicU64 = AtomicU64::new(0);
+static OPENING: Mutex<()> = Mutex::new(());
 
-/// 网页窗口和面板之间的间距（逻辑像素）。
-const SITE_GAP: f64 = 0.0;
-
-/// Windows 给窗口留的不可见外框宽度（实测 8px）。
-/// 网页面板要「贴住」面板而不是留缝，就得把这圈隐形边抵掉。
-const WEB_FRAME_INSET: f64 = 8.0;
-
-/// 窗口尺寸变化后，把网页子 WebView 重新铺到右栏。
-///
-/// 不能靠 auto_resize：issue #9611 明确说它会破坏固定横向位置；
-/// issue #13318 给的官方临时解法就是自己监听 resize 再 set_size。
-pub(super) fn reflow_web_page(app: &AppHandle) {
-    let Some(window) = app.get_webview_window("launcher") else {
-        return;
-    };
-    let Ok(size) = window.inner_size() else {
-        return;
-    };
-    let scale = window.scale_factor().unwrap_or(1.0);
-    let width = size.width as f64 / scale;
-    let height = size.height as f64 / scale;
-    if let Some(page) = app.get_webview(SITE_WEBVIEW) {
-        let _ = page.set_position(tauri::LogicalPosition::new(
-            (width - WEB_COLUMN_WIDTH).max(0.0),
-            WEB_TOOLBAR,
-        ));
-        let _ = page.set_size(tauri::LogicalSize::new(
-            WEB_COLUMN_WIDTH,
-            (height - WEB_TOOLBAR).max(80.0),
-        ));
+fn site_view(app: &AppHandle) -> Option<tauri::Webview> {
+    let id = ACTIVE_SITE.load(Ordering::Acquire);
+    if id == 0 {
+        return None;
     }
+    app.get_webview(&format!("site-{id}"))
+}
+
+#[cfg(debug_assertions)]
+pub(super) fn site_loaded() -> bool {
+    let id = ACTIVE_SITE.load(Ordering::Acquire);
+    id != 0 && id == LOADED_SITE.load(Ordering::Acquire)
 }
 
 pub(super) fn sync_web_side(app: &AppHandle, open: bool) -> Result<(), String> {
     log::info!("web: sync_web_side open={open}");
-    // 设置里关掉内置网页之后，任何路径都不该再建出网页窗口/子 WebView。
-    if !web_enabled_at(app) {
-        WEB_PANEL_OPEN.store(false, Ordering::Relaxed);
-        return Ok(());
-    }
+    let open = open && web_enabled_at(app);
     if open {
-        ensure_web_window(app)?;
-    }
-    if let Some(web) = web_window_handle() {
-        if open {
-            place_web_window(app, &web);
-            let _ = web.show();
-        } else {
-            op(16);
-            let _ = web.hide();
-            op(0);
+        let web = ensure_web_window(app)?;
+        place_web_window(app, &web);
+        web.show().map_err(|e| e.to_string())?;
+        // The shell outlives its child when the keep-alive timer expires.
+        if site_view(app).is_none() {
+            let _ = web.eval("window.refreshSites?.()");
         }
+    } else if let Some(web) = web_window_handle() {
+        web.hide().map_err(|e| e.to_string())?;
     }
     WEB_PANEL_OPEN.store(open, Ordering::Relaxed);
     Ok(())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub(super) fn web_panel_show(app: AppHandle) -> Result<bool, String> {
     sync_web_side(&app, true)?;
-    Ok(true)
+    Ok(web_side_state())
 }
 
 #[tauri::command]
@@ -74,7 +53,17 @@ pub(super) fn web_panel_hide(app: AppHandle) -> Result<bool, String> {
 
 /// 建独立网页窗口（我们的 web.html：顶栏图标标签 + 下面挂子 WebView）。
 pub(super) fn ensure_web_window(app: &AppHandle) -> Result<tauri::WebviewWindow, String> {
+    static BUILDING: Mutex<()> = Mutex::new(());
+    // A multi-webview window no longer satisfies get_webview_window().
+    if let Some(existing) = web_window_handle() {
+        return Ok(existing);
+    }
+    let _building = BUILDING.try_lock().map_err(|_| "网页窗口正在创建")?;
+    if let Some(existing) = web_window_handle() {
+        return Ok(existing);
+    }
     if let Some(existing) = app.get_webview_window(WEB_PANEL) {
+        *WEB_WINDOW.lock().unwrap_or_else(|e| e.into_inner()) = Some(existing.clone());
         return Ok(existing);
     }
     let (cursor_x, cursor_y) = hexbench_core::sys::cursor_position();
@@ -210,7 +199,7 @@ pub(super) fn place_web_window(app: &AppHandle, web: &tauri::WebviewWindow) {
 /// 它是按创建时的窗口尺寸摆的，窗口一旦改大小（程序改或用户拖边角），
 /// 不重排就会留在旧位置/旧尺寸 —— 表现就是「网页内容空白」。
 pub(super) fn reflow_site_page(app: &AppHandle, width: f64, height: f64) {
-    if let Some(page) = app.get_webview(SITE_WEBVIEW) {
+    if let Some(page) = site_view(app) {
         let _ = page.set_position(tauri::LogicalPosition::new(1.0, WEB_TOOLBAR));
         let _ = page.set_size(tauri::LogicalSize::new(
             (width - 2.0).max(80.0),
@@ -342,8 +331,7 @@ pub(super) fn store_panel_size(window: &tauri::WebviewWindow) {
 }
 /// 网页窗口的句柄。
 ///
-/// 不能用 `get_webview_window("web")` 去找：实测这个窗口的 webview 注册了、
-/// 窗口实体却没进注册表（自测输出 `web missing` 就是这么来的）。
+/// 加入子视图后多视图窗口不能再通过 get_webview_window 取回。
 static WEB_WINDOW: Mutex<Option<tauri::WebviewWindow>> = Mutex::new(None);
 
 /// 取网页窗口句柄。
@@ -372,80 +360,21 @@ pub(super) static WEB_PANEL_OPEN: AtomicBool = AtomicBool::new(false);
 static LAST_SITE_URL: Mutex<Option<String>> = Mutex::new(None);
 
 pub(super) fn close_site_window(app: &AppHandle) {
-    // 现在的网页是挂在 `web` 窗口里的子 WebView，get_webview_window 找不到它；
-    // 旧的独立窗口还留着兜底。
-    if let Some(page) = app.get_webview(SITE_WEBVIEW) {
-        let _ = page.close();
-    }
-    if let Some(window) = app.get_webview_window(SITE_WEBVIEW) {
-        let _ = window.close();
+    let id = ACTIVE_SITE.swap(0, Ordering::AcqRel);
+    if id != 0 {
+        if let Some(page) = app.get_webview(&format!("site-{id}")) {
+            let _ = page.close();
+        }
     }
     if let Ok(mut last) = LAST_SITE_URL.lock() {
         *last = None;
     }
 }
 
-/// 把网页窗口摆到面板右侧、高度对齐面板。
-pub(super) fn place_site_window(panel: &tauri::WebviewWindow, site: &tauri::WebviewWindow) {
-    let scale = panel.scale_factor().unwrap_or(1.0);
-    let (Ok(position), Ok(size)) = (panel.outer_position(), panel.inner_size()) else {
-        return;
-    };
-    let left = (position.x as f64 / scale + size.width as f64 / scale + SITE_GAP - WEB_FRAME_INSET).round();
-    let top = (position.y as f64 / scale).round();
-    let height = (size.height as f64 / scale).max(240.0);
-    let _ = site.set_position(tauri::LogicalPosition::new(left, top));
-    let _ = site.set_size(tauri::LogicalSize::new(WEB_COLUMN_WIDTH, height));
-}
-
-/// 建一个独立的网页窗口（不是子 WebView）。
-///
-/// 独立窗口的好处：面板显示/隐藏/改尺寸都不会连累它，
-/// 页面可以真的留在后台（AI 回答不断），也不会出现两边尺寸对不齐的错位。
-fn build_site_window(app: &AppHandle, url: tauri::Url) -> Result<(), String> {
-    let panel = app.get_webview_window("launcher").ok_or("面板还没建好")?;
-    let scale = panel.scale_factor().unwrap_or(1.0);
-    let (Ok(position), Ok(size)) = (panel.outer_position(), panel.inner_size()) else {
-        return Err("拿不到面板位置".to_string());
-    };
-    let left = (position.x as f64 / scale + size.width as f64 / scale + SITE_GAP - WEB_FRAME_INSET).round();
-    let top = (position.y as f64 / scale).round();
-    let height = (size.height as f64 / scale).max(240.0);
-    tauri::WebviewWindowBuilder::new(app, SITE_WEBVIEW, tauri::WebviewUrl::External(url))
-        .title("网页")
-        .additional_browser_args(WEBVIEW_ARGS)
-        .inner_size(WEB_COLUMN_WIDTH, height)
-        .position(left, top)
-        .decorations(false)
-        .always_on_top(true)
-        .skip_taskbar(true)
-        .focused(false)
-        .user_agent(SITE_USER_AGENT)
-        .on_page_load(|webview, payload| {
-            if matches!(payload.event(), tauri::webview::PageLoadEvent::Finished) {
-                let _ = webview.app_handle().emit("launcher-site-loaded", ());
-            }
-        })
-        .build()
-        .map_err(|error| format!("开不了网页窗口：{error}"))?;
-    Ok(())
-}
-
 /// 面板是个小窗口，按 PC 版请求的话很多站点的自适应会挤成一条缝。
 /// 统一用安卓 Chrome 的 UA，让站点直接给移动版布局。
 const SITE_USER_AGENT: &str = "Mozilla/5.0 (Linux; Android 14; Pixel 8) \
 AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36";
-
-/// 在面板内容区里挂一个真正的 WebView 打开网址。
-///
-/// 用子 WebView 而不是 iframe：Google / ChatGPT 这类站点会发
-/// `X-Frame-Options: DENY`，iframe 直接被拒；子 WebView 是一个独立浏览器，
-/// 不受这条限制。
-/// 面板当前是不是竖版网页模式。
-///
-/// 窗口可能被销毁重建（收起久了、或系统回收），前端状态会一起没；
-/// 把这个记在这里，重建后仍然知道该用竖版尺寸。
-pub(super) static LAUNCHER_WEB_MODE: AtomicBool = AtomicBool::new(false);
 
 /// 网页模式下内容区的矩形（逻辑像素，相对窗口客户区）。
 #[derive(Clone, serde::Serialize)]
@@ -459,8 +388,6 @@ pub(super) struct WebRect {
 
 /// 网页列宽：接近手机竖屏的 390–430，移动版布局才会按设计稿呈现。
 const WEB_COLUMN_WIDTH: f64 = 420.0;
-/// 侧边栏宽度，和 launcher.html 里的 .sidebar 保持一致。
-/// 工具栏高度，和 launcher.html 里的 .toolbar 保持一致。
 
 #[tauri::command]
 pub(super) fn launcher_set_web_mode(on: bool) -> Result<WebRect, String> {
@@ -475,21 +402,7 @@ pub(super) fn launcher_set_web_mode(on: bool) -> Result<WebRect, String> {
 }
 #[tauri::command]
 pub(super) async fn launcher_open_site(app: AppHandle, url: String) -> Result<(), String> {
-    if !web_enabled_at(&app) {
-        return Err("内置网页已关闭，先到「设置 → 快捷面板 → 内置网页」打开".to_string());
-    }
-    let normalized = hexbench_core::net::normalize_url(&url);
-    let parsed: tauri::Url = normalized
-        .parse()
-        .map_err(|_| "网址格式不对，需要以 http:// 或 https:// 开头".to_string())?;
-    if let Some(existing) = app.get_webview_window(SITE_WEBVIEW) {
-        let _ = existing.navigate(parsed);
-        // 不在这里 show()：预建窗口该保持隐藏，否则一开机就自己弹出来。
-        return Ok(());
-    }
-    build_site_window(&app, parsed)?;
-    log::info!("launcher: opened site {url}");
-    Ok(())
+    web_page_open(app, url).await
 }
 
 /// 独立网页面板的窗口标签。
@@ -499,11 +412,11 @@ const WEB_TOOLBAR: f64 = 40.0;
 
 /// 开关右侧网页栏：返回操作后的状态（true = 已打开）。
 /// 前端只负责显示，加宽窗口和挂子 WebView 都在这里做完。
-#[tauri::command]
+#[tauri::command(async)]
 pub(super) fn web_side_toggle(app: AppHandle) -> Result<bool, String> {
     let open = !WEB_PANEL_OPEN.load(Ordering::Relaxed);
     sync_web_side(&app, open)?;
-    Ok(open)
+    Ok(web_side_state())
 }
 
 /// 网页栏当前是否打开（前端每次呼出时问一次，避免前后端状态各走各的）。
@@ -514,69 +427,96 @@ pub(super) fn web_side_state() -> bool {
 
 #[tauri::command]
 pub(super) async fn web_page_open(app: AppHandle, url: String) -> Result<(), String> {
-    if !web_enabled_at(&app) {
-        return Err("内置网页已关闭，先到「设置 → 快捷面板 → 内置网页」打开".to_string());
+    tauri::async_runtime::spawn_blocking(move || open_site(&app, url))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+fn open_site(app: &AppHandle, url: String) -> Result<(), String> {
+    // Never wait on the UI thread. Only the short-lived worker owns this gate.
+    let _opening = OPENING.try_lock().map_err(|_| "正在打开网页，请稍后重试")?;
+    if !web_enabled_at(app) {
+        return Err("内置网页已关闭".into());
     }
     let normalized = hexbench_core::net::normalize_url(&url);
-    let parsed: tauri::Url = normalized
-        .parse()
-        .map_err(|_| "网址格式不对，需要以 http:// 或 https:// 开头".to_string())?;
-    // add_child 定义在 Window 上：用持有句柄换出底层 Window，
-    // get_window(WEB_PANEL) 查不到（这个窗口实体不在注册表里）。
-    let web_panel = web_window_handle().ok_or_else(|| "网页面板还没建好".to_string())?;
-    let window = web_panel.as_ref().window();
-    if let Some(existing) = app.get_webview(SITE_WEBVIEW) {
+    let parsed: tauri::Url = normalized.parse().map_err(|_| "网址格式不对")?;
+    if !matches!(parsed.scheme(), "http" | "https") || !parsed.has_host() {
+        return Err("只支持 HTTP 或 HTTPS 网址".into());
+    }
+    let web_panel = web_window_handle()
+        .or_else(|| app.get_webview_window(WEB_PANEL))
+        .ok_or("网页面板还没建好")?;
+    if let Some(existing) = site_view(app) {
         let same = LAST_SITE_URL
             .lock()
-            .map(|last| last.as_deref() == Some(normalized.as_str()))
-            .unwrap_or(false);
+            .is_ok_and(|last| last.as_ref() == Some(&normalized));
         if !same {
-            let _ = existing.navigate(parsed);
-            if let Ok(mut last) = LAST_SITE_URL.lock() {
-                *last = Some(normalized);
-            }
-            log::info!("web: navigated to {url}");
+            existing
+                .navigate(parsed)
+                .map_err(|e| format!("网页导航失败：{e}"))?;
+            *LAST_SITE_URL.lock().unwrap_or_else(|e| e.into_inner()) = Some(normalized);
         }
-        // 不 show()：预建窗口要保持隐藏，否则一开机就自己弹出来。
         return Ok(());
     }
+    let window = web_panel.as_ref().window();
     let scale = window.scale_factor().unwrap_or(1.0);
     let size = window.inner_size().map_err(|error| error.to_string())?;
     let width = size.width as f64 / scale;
-    let height = (size.height as f64 / scale - WEB_TOOLBAR).max(120.0);
-    window
-        .add_child(
-            tauri::WebviewBuilder::new(SITE_WEBVIEW, tauri::WebviewUrl::External(parsed))
-                .user_agent(SITE_USER_AGENT)
-                .on_page_load(|webview, payload| {
-                    if matches!(payload.event(), tauri::webview::PageLoadEvent::Finished) {
-                        let _ = webview.app_handle().emit("launcher-site-loaded", ());
-                    }
-                }),
-            // 左右各让 1px、底部让 1px：留给 CSS 画的发丝边框。
-            tauri::LogicalPosition::new(1.0, WEB_TOOLBAR),
-            tauri::LogicalSize::new((width - 2.0).max(80.0), (height - 1.0).max(80.0)),
-        )
-        .map_err(|error| format!("开不了网页：{error}"))?;
-    if let Ok(mut last) = LAST_SITE_URL.lock() {
-        *last = Some(normalized);
+    let height = size.height as f64 / scale;
+    let id = NEXT_SITE.fetch_add(1, Ordering::Relaxed);
+    log::info!("web: creating site-{id}");
+    let (tx, rx) = std::sync::mpsc::sync_channel(1);
+    ACTIVE_SITE.store(id, Ordering::Release);
+    let result = window.add_child(
+        tauri::WebviewBuilder::new(format!("site-{id}"), tauri::WebviewUrl::External(parsed))
+            // All views sharing WebView2's browser process must agree on the
+            // environment options, otherwise creation can fail with 0x8007139F.
+            .additional_browser_args(WEBVIEW_ARGS)
+            .user_agent(SITE_USER_AGENT)
+            .on_page_load(move |view, payload| {
+                if ACTIVE_SITE.load(Ordering::Acquire) != id || payload.url().scheme() == "about" {
+                    return;
+                }
+                let _ = tx.try_send(());
+                if matches!(payload.event(), tauri::webview::PageLoadEvent::Finished) {
+                    LOADED_SITE.store(id, Ordering::Release);
+                    log::info!("web: page load finished site-{id}");
+                    let _ = view.app_handle().emit("launcher-site-loaded", ());
+                }
+            }),
+        tauri::LogicalPosition::new(1.0, WEB_TOOLBAR),
+        tauri::LogicalSize::new((width - 2.0).max(80.0), (height - WEB_TOOLBAR - 1.0).max(80.0)),
+    );
+    let page = match result {
+        Ok(page) => page,
+        Err(error) => {
+            let _ = ACTIVE_SITE.compare_exchange(id, 0, Ordering::AcqRel, Ordering::Acquire);
+            log::error!("web: site-{id} creation failed: {error}");
+            return Err(format!("网页视图创建失败：{error}"));
+        }
+    };
+    // Only wait for the first navigation event, not for network completion.
+    let started = rx.recv_timeout(Duration::from_secs(10)).is_ok() && web_enabled_at(app);
+    if !started || ACTIVE_SITE.load(Ordering::Acquire) != id {
+        let _ = ACTIVE_SITE.compare_exchange(id, 0, Ordering::AcqRel, Ordering::Acquire);
+        let _ = page.close();
+        log::warn!("web: site-{id} did not confirm navigation or was closed");
+        return Err("网页视图未响应，请点击刷新重试".into());
     }
-    log::info!("web: opened {url}");
+    *LAST_SITE_URL.lock().unwrap_or_else(|e| e.into_inner()) = Some(normalized);
     Ok(())
 }
 
 #[tauri::command]
-pub(super) fn web_page_nav(app: AppHandle, action: String) {
-    let Some(webview) = app.get_webview(SITE_WEBVIEW) else {
-        return;
-    };
-    let script = match action.as_str() {
-        "back" => "history.back()",
-        "forward" => "history.forward()",
-        "reload" => "location.reload()",
-        _ => return,
-    };
-    let _ = webview.eval(script);
+pub(super) fn web_page_nav(app: AppHandle, action: String) -> Result<(), String> {
+    let view = site_view(&app).ok_or("网页还未打开")?;
+    match action.as_str() {
+        "back" => view.eval("history.back()"),
+        "forward" => view.eval("history.forward()"),
+        "reload" => view.reload(),
+        _ => return Err("未知的网页操作".into()),
+    }
+    .map_err(|e| e.to_string())
 }
 
 /// 网页面板标签页用的数据。
@@ -629,20 +569,8 @@ pub(super) fn launcher_close_site(app: AppHandle) {
 }
 
 #[tauri::command]
-pub(super) fn launcher_site_nav(app: AppHandle, action: String) {
-    let script = match action.as_str() {
-        "back" => "history.back()",
-        "forward" => "history.forward()",
-        "reload" => "location.reload()",
-        _ => return,
-    };
-    if let Some(page) = app.get_webview(SITE_WEBVIEW) {
-        let _ = page.eval(script);
-        return;
-    }
-    if let Some(window) = app.get_webview_window(SITE_WEBVIEW) {
-        let _ = window.eval(script);
-    }
+pub(super) fn launcher_site_nav(app: AppHandle, action: String) -> Result<(), String> {
+    web_page_nav(app, action)
 }
 
 #[tauri::command]

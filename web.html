@@ -130,6 +130,13 @@
 
       .btn:hover { background: var(--pick); }
 
+      #problem:not(:empty) {
+        max-width: 52%;
+        color: var(--text);
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
       .hint {
         flex: 1;
         font-size: 12px;
@@ -140,6 +147,7 @@
   <body>
     <div id="bar" data-tauri-drag-region>
       <div id="tabs"><span class="hint">加载中…</span></div>
+      <span id="problem" role="alert"></span>
       <button class="btn" id="reload" title="刷新网页">⟳</button>
     </div>
     <script>
@@ -150,6 +158,15 @@
         var icons = {};
         var sites = [];
         var activeUrl = "";
+        var problem = document.getElementById("problem");
+        var navigation = Promise.resolve();
+        var revision = 0;
+        var listRequest = 0;
+
+        function setError(message) {
+          problem.textContent = message;
+          problem.title = message;
+        }
 
         function invoke(cmd, args) {
           var internals = window.__TAURI_INTERNALS__;
@@ -195,27 +212,22 @@
 
         function select(site) {
           activeUrl = site.url;
-          try {
-            localStorage.setItem("web-active", site.url);
-          } catch (error) {
-            /* 忽略 */
-          }
+          setError("");
           render();
-// 主题跟随设置（不只是系统）：网页窗口要和面板、设置窗口一致
-invoke("ui_theme_preference")
-  .then(function (preference) {
-    var dark =
-      preference === "dark" ||
-      (preference === "system" &&
-        window.matchMedia("(prefers-color-scheme: dark)").matches);
-    document.documentElement.dataset.theme = dark ? "dark" : "light";
-  })
-  .catch(function () {});
-
-          invoke("web_page_open", { url: site.url }).catch(function (error) {
-            showHint("打开失败：" + String(error));
-          });
           loadIcon(site.url);
+          var ticket = ++revision;
+          // Only the latest tab should navigate after slow WebView creation.
+          navigation = navigation.then(function () {
+            if (ticket !== revision) return;
+            return invoke("web_page_open", { url: site.url }).then(function () {
+              if (ticket !== revision) return;
+              try {
+                localStorage.setItem("web-active", site.url);
+              } catch (_) { /* storage disabled */ }
+            });
+          }).catch(function (error) {
+            if (ticket === revision) setError(String(error) + " · 点击刷新重试");
+          });
         }
 
         function loadIcon(url) {
@@ -230,33 +242,42 @@ invoke("ui_theme_preference")
         }
 
         document.getElementById("reload").addEventListener("click", function () {
-          invoke("web_page_nav", { action: "reload" }).catch(function () {});
+          if (!activeUrl || problem.textContent) {
+            window.refreshSites();
+            return;
+          }
+          invoke("web_page_nav", { action: "reload" }).catch(window.refreshSites);
         });
 
-
-        invoke("launcher_web_sites")
-          .then(function (list) {
+        window.refreshSites = function () {
+          var request = ++listRequest;
+          invoke("launcher_web_sites").then(function (list) {
+            if (request !== listRequest) return;
             sites = list || [];
-            var remembered = "";
+            var remembered = activeUrl;
             try {
-              remembered = localStorage.getItem("web-active") || "";
-            } catch (error) {
-              remembered = "";
-            }
-            var first = null;
-            for (var i = 0; i < sites.length; i += 1) {
-              if (sites[i].url === remembered) first = sites[i];
-            }
-            if (!first && sites.length) first = sites[0];
+              remembered = remembered || localStorage.getItem("web-active") || "";
+            } catch (_) { /* storage disabled */ }
+            var first = sites.find(function (site) { return site.url === remembered; }) || sites[0];
             if (first) {
               select(first);
             } else {
+              ++revision;
+              activeUrl = "";
+              setError("");
               render();
             }
-          })
-          .catch(function (error) {
-            showHint("读不到网址：" + String(error));
+          }).catch(function (error) {
+            if (request === listRequest) setError("读不到网址：" + String(error));
           });
+        };
+
+        invoke("ui_theme_preference").then(function (preference) {
+          var dark = preference === "dark" ||
+            (preference === "system" && window.matchMedia("(prefers-color-scheme: dark)").matches);
+          document.documentElement.dataset.theme = dark ? "dark" : "light";
+        }).catch(function () {});
+        window.refreshSites();
       })();
     </script>
   </body>

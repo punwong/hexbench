@@ -72,7 +72,7 @@ use settings_window::{MAIN_SHOW_GEN, lock_main_lifecycle, open_main_now, window_
 use snap_guides::prebuild_guides;
 use updater::{PendingUpdate, update_check};
 use watcher::spawn_launcher_watcher;
-use web_panel::{WEB_PANEL, ensure_web_window, reflow_web_page, web_window_handle};
+use web_panel::{WEB_PANEL, ensure_web_window, web_window_handle};
 use webdav::now_secs;
 
 #[derive(Clone, Serialize)]
@@ -1838,11 +1838,7 @@ pub fn run() {
 
                 return;
             }
-            if let WindowEvent::Resized(_) = event {
-                if window.label() == "launcher" {
-                    reflow_web_page(window.app_handle());
-                }
-            }            // 面板是「呼出即用」的：点到别处就收起来。
+            // 面板是「呼出即用」的：点到别处就收起来。
             // 网页面板算它的附属窗口，两者任何一个失焦都一起收。
             if matches!(window.label(), "launcher" | "web") {
                 if let WindowEvent::Focused(false) = event {

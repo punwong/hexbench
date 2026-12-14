@@ -8,7 +8,7 @@ use super::{
         launcher_rename, launcher_undo,
     },
     launcher_window::now_millis,
-    web_panel::{SITE_WEBVIEW, WEB_PANEL_OPEN, sync_web_side},
+    web_panel::{WEB_PANEL_OPEN, site_loaded, sync_web_side},
 };
 
 /// 文件区自检（仅 debug）：把面板真正调用的那组命令跑一遍，结果按行写进
@@ -220,14 +220,19 @@ pub(super) fn spawn_selftest(app: AppHandle) {
         }
         match sync_web_side(&app, true) {
             Ok(()) => {
-                thread::sleep(Duration::from_millis(1500));
-                match app.get_webview_window(WEB_PANEL) {
+                for _ in 0..100 {
+                    if site_loaded() {
+                        break;
+                    }
+                    thread::sleep(Duration::from_millis(100));
+                }
+                match web_window_handle() {
                     Some(web) => {
                         out += &format!("web size={:?} visible={:?}\n", web.inner_size(), web.is_visible())
                     }
                     None => out += "web missing\n",
                 }
-                out += &format!("site webview={}\n", app.get_webview(SITE_WEBVIEW).is_some());
+                out += &format!("site load_finished={}\n", site_loaded());
             }
             Err(error) => out += &format!("web err={error}\n"),
         }

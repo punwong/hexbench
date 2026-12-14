@@ -62,6 +62,18 @@ pub(super) fn notify(app: &AppHandle, before: &Config, after: &Config) {
     if before.desktop != after.desktop {
         wake_fence_manager();
     }
+    if before.launcher.web_enabled != after.launcher.web_enabled
+        || before.launcher.sites != after.launcher.sites
+    {
+        if !after.launcher.web_enabled || after.launcher.sites.is_empty() {
+            let _ = web_panel::sync_web_side(app, false);
+            web_panel::close_site_window(app);
+        } else if let Some(web) = web_window_handle() {
+            let _ = web.eval("window.refreshSites?.()");
+        } else if let Err(error) = ensure_web_window(app) {
+            log::warn!("web: pre-build after enabling failed: {error}");
+        }
+    }
     if before.launcher != after.launcher || before.notes != after.notes {
         let _ = app.emit("launcher-changed", ());
     }
