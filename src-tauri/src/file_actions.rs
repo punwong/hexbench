@@ -412,20 +412,20 @@ pub(super) fn launcher_undo(app: AppHandle) -> Result<String, String> {
             format!("已还原名称：{}", previous.display())
         }
         UndoOp::Move(entries) => {
-            let mut moved = 0usize;
-            for (from, to) in &entries {
-                if from.exists() && !to.exists() {
-                    if let Err(error) = std::fs::rename(from, to) {
-                        log::warn!("undo move: {error}");
-                        continue;
-                    }
-                    moved += 1;
+            let mut remaining = entries.into_iter();
+            let mut moved = 0;
+            while let Some((from, to)) = remaining.next() {
+                if let Err(error) = hexbench_core::shell_ops::undo_move(&from, &to) {
+                    // 不重试已还原的项。用户取消或遇到冲突时，剩余项留给下一次 Ctrl+Z。
+                    let pending = std::iter::once((from, to)).chain(remaining).collect::<Vec<_>>();
+                    let count = pending.len();
+                    push_undo(UndoOp::Move(pending));
+                    let _ = app.emit("launcher-changed", ());
+                    return Err(format!("已移回 {moved} 项，剩余 {count} 项可重试。{error}"));
                 }
+                moved += 1;
             }
-            if moved == 0 {
-                return Err("这些文件已经不在原来的位置了".to_string());
-            }
-            format!("已移回 {moved} 个文件")
+            format!("已移回 {moved} 项")
         }
         UndoOp::NewFolder { path, created } => {
             let meta = std::fs::metadata(&path).map_err(|_| "刚新建的文件夹已经不在了".to_string())?;

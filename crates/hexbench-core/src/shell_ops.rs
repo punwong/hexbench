@@ -101,6 +101,30 @@ pub fn move_into(sources: &[PathBuf], dest: &Path) -> Result<usize, String> {
     }
 }
 
+/// 撤销面板移动。沿用正向移动的 Shell 实现，支持跨卷目录、进度和取消。
+/// 只有原路径空闲才能交给 Shell。结果也要核对，跳过或取消不能当作成功。
+pub fn undo_move(current: &Path, original: &Path) -> Result<(), String> {
+    let dest = original.parent().ok_or("找不到原文件夹")?;
+    if current.file_name() != original.file_name() || !dest.is_dir() {
+        return Err(format!("原文件夹不可用或文件名已变化：{}", original.display()));
+    }
+    std::fs::symlink_metadata(current)
+        .map_err(|e| format!("无法读取移动后的文件 {}：{e}", current.display()))?;
+    match std::fs::symlink_metadata(original) {
+        Ok(_) => return Err(format!("原位置已有同名项目：{}", original.display())),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(format!("无法检查原位置 {}：{e}", original.display())),
+    }
+    let result = move_into(&[current.to_path_buf()], dest);
+    if matches!(std::fs::symlink_metadata(current), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
+        && std::fs::symlink_metadata(original).is_ok()
+    {
+        return Ok(());
+    }
+    result.map_err(|error| format!("移回 {} 失败：{error}", original.display()))?;
+    Err(format!("未能移回 {}，请检查两处文件", original.display()))
+}
+
 /// 改名：交给 `IFileOperation`，和资源管理器走同一条路（长路径、大小写、
 /// 撤销记录都由系统处理）。名字合法性、重名由调用方先检查。
 pub fn rename(path: &Path, new_name: &str) -> Result<(), String> {

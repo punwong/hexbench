@@ -165,6 +165,28 @@ fn move_into_carries_files_and_folders() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+#[test]
+fn undo_move_refuses_conflicts_and_handles_folders() {
+    let _serial = serial();
+    let dir = sandbox("undo");
+    let dest = dir.join("目标");
+    let original = write_file(&dir, "样本.txt", "new");
+    let current = write_file(&dest, "样本.txt", "moved");
+    assert!(shell_ops::undo_move(&current, &original).is_err());
+    assert_eq!(fs::read_to_string(&original).unwrap(), "new");
+    assert_eq!(fs::read_to_string(&current).unwrap(), "moved");
+    fs::remove_file(&original).unwrap();
+    shell_ops::undo_move(&current, &original).unwrap();
+    assert_eq!(fs::read_to_string(&original).unwrap(), "moved");
+    assert!(!current.exists());
+
+    write_file(&dest, "照片/一.txt", "nested");
+    shell_ops::undo_move(&dest.join("照片"), &dir.join("照片")).unwrap();
+    assert_eq!(fs::read_to_string(dir.join("照片/一.txt")).unwrap(), "nested");
+    assert!(!dest.join("照片").exists());
+    let _ = fs::remove_dir_all(&dir);
+}
+
 /// 移动和复制非重名文件不应改动目标目录的既有文件。重名冲突需要交互式验证。
 #[test]
 fn move_and_copy_unique_names() {
