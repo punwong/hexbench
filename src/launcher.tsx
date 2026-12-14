@@ -1,5 +1,8 @@
 import { appendImages } from "./notes/attachments";
 import "./shell";
+import { isInside, parentOf, folderOf } from "./launcher/paths";
+import { PREVIEW_WARM, useLauncherIcons } from "./launcher/useLauncherIcons";
+import { streamDirectory } from "./launcher/streamDirectory";
 
 import React, {
   Fragment,
@@ -11,7 +14,7 @@ import React, {
   useState,
 } from "react";
 import ReactDOM from "react-dom/client";
-import { Channel, invoke } from "@tauri-apps/api/core";
+import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 // 界面图标统一用 lucide：设置页、呼出面板、桌面格子（原生层由
@@ -45,7 +48,6 @@ import {
   sortItems,
   stepZoom,
   type LauncherItem,
-  type LauncherPage,
   type SortKey,
 } from "./fileview";
 import { watchTheme } from "./theme";
@@ -67,8 +69,6 @@ function cssFrom(source: string): Record<string, string> {
 
 /// 除了屏幕上可见的，再多要一屏多的图标：滚下去的时候已经准备好了。
 const ICON_LOOKAHEAD = 96;
-/// 拖拽预览用的预热：侧边栏每个文件夹备头一屏的图标。
-const PREVIEW_WARM = 32;
 
 type Category = { name: string; path: string; count: number; hidden: boolean };
 type LauncherRoot = {
@@ -151,31 +151,6 @@ function readPref(view: string, sortKey: string, sortDir: number, zoom: number):
   };
 }
 
-function normalize(path: string): string {
-  return path.replace(/\//g, "\\").replace(/\\+$/, "").toLowerCase();
-}
-
-function isInside(child: string, parent: string): boolean {
-  if (!parent) return false;
-  const a = normalize(child);
-  const b = normalize(parent);
-  return a === b || a.startsWith(`${b}\\`);
-}
-
-function parentOf(path: string): string {
-  const trimmed = path.replace(/\\+$/, "");
-  const cut = trimmed.lastIndexOf("\\");
-  if (cut <= 2) return trimmed;
-  return trimmed.slice(0, cut);
-}
-
-/** 取所在目录、统一小写；盘根下的文件也算同一层（`parentOf` 在盘根时返回自身）。 */
-function folderOf(path: string): string {
-  const trimmed = path.replace(/\\+$/, "");
-  const cut = trimmed.lastIndexOf("\\");
-  return (cut < 0 ? trimmed : trimmed.slice(0, cut)).toLowerCase();
-}
-
 /**
  * 呼出面板。
  *
@@ -218,87 +193,15 @@ function Launcher() {
   const [allCache, setAllCache] = useState<Record<string, LauncherItem[]>>({});
   const [items, setItems] = useState<LauncherItem[]>([]);
   const [loading, setLoading] = useState(false);
-  // 图标单独存：先出名字，图标随后分批补，切目录时不会串。
-  const [iconByPath, setIconByPath] = useState<Record<string, string | null>>({});
-  const iconRef = useRef<Record<string, string | null>>({});
-  // 已经淡入过的图标：滚动把它重新挂出来时直接给成品，别又淡一次。
-  const iconReady = useRef<Set<string>>(new Set());
-  const viewToken = useRef(0);
+  const {
+    iconByPath, iconRef, iconReady, pendingIcons, pendingAhead,
+    warmPaths, warmIcon, fillIcons, forgetIcon,
+  } = useLauncherIcons();
   // 上一次真正换了目录时的 scope/path：刷新（文件监听、拖拽结束）只重读内容，
   // 不该把用户滚到的位置弹回顶部。
   const viewKeyRef = useRef("");
   // 虚拟滚动：只渲染视口里的几行，几千项的目录也不会把 DOM 撑爆。
   const [viewport, setViewport] = useState({ width: 0, height: 0, scrollTop: 0 });
-
-  // 图标现在只回一个缓存键，真正的 PNG 由 `hbicon://` 协议直接给 WebView。
-  // 已经把请求发出去、还没等到结果的路径：可见区、预取和滚动会重叠，
-  // 没有这层去重，同一张图会被反复要。可见的和预取的分开记：预取过的
-  // 一旦滚到眼前，还要能再要一次，让后端把它挪到队首。
-  const pendingIcons = useRef<Set<string>>(new Set());
-  const pendingAhead = useRef<Set<string>>(new Set());
-  const flushIcons = useRef<number | null>(null);
-
-  // 拖拽期间主线程被 DoDragDrop 的模态循环占着：`hbicon://` 的新请求要等松手才受理，
-  // 取图标的命令也一样。所以那期间才显示的一屏缩略图，得现在就已经在渲染进程里。
-  // 空闲时把侧边栏每个文件夹头一屏的图标都取进来，Image 对象一直持有、不放给 GC，
-  // 拖着文件悬停过去时预览直接出图（内存缓存里就有，不必再请求）。
-  const warmPaths = useRef<Set<string>>(new Set());
-  const warmImages = useRef<HTMLImageElement[]>([]);
-  const warmIcon = useCallback((path: string, key: string | null) => {
-    if (!key || !warmPaths.current.has(path)) return;
-    // 侧边栏再长也封顶，别让常驻面板一直涨内存。
-    if (warmImages.current.length >= PREVIEW_WARM * 40) return;
-    const image = new Image();
-    image.src = ICON_BASE + key;
-    warmImages.current.push(image);
-  }, []);
-
-  const pushIcon = useCallback((path: string, key: string | null) => {
-    pendingIcons.current.delete(path);
-    pendingAhead.current.delete(path);
-    if (path in iconRef.current && iconRef.current[path] === key) return;
-    iconRef.current[path] = key;
-    warmIcon(path, key);
-    // 一屏几十张图一起回来时，别每张都触发一次整表复制 + 渲染。
-    if (flushIcons.current !== null) return;
-    flushIcons.current = window.setTimeout(() => {
-      flushIcons.current = null;
-      setIconByPath({ ...iconRef.current });
-    }, 60);
-  }, [warmIcon]);
-
-  // `visible` 是这一屏，`ahead` 是往后预取的一截：后端先抽可见的，
-  // 滚得再快，新一屏也不用等前面的预取。
-  const fillIcons = useCallback(
-    (visible: string[], ahead: string[] = []) => {
-      if (!visible.length && !ahead.length) return;
-      for (const path of visible) pendingIcons.current.add(path);
-      for (const path of ahead) pendingAhead.current.add(path);
-      void invoke<Array<[string, string | null]>>("launcher_icons", { paths: visible, ahead })
-        .then((ready) => {
-          // 缓存命中的随返回值直接回来；没命中的后端在后台抽，
-          // 每抽好一张发一条 `launcher-icon`，不用等整批。
-          for (const [path, key] of ready) pushIcon(path, key);
-        })
-        .catch(() => {
-          for (const path of visible) pendingIcons.current.delete(path);
-          for (const path of ahead) pendingAhead.current.delete(path);
-        });
-    },
-    [pushIcon],
-  );
-
-  // 后端的后台抽取每完成一张就发一条。按路径存，切目录也不会串。
-  useEffect(() => {
-    let alive = true;
-    const stop = listen<{ path: string; key: string | null }>("launcher-icon", (event) => {
-      if (alive) pushIcon(event.payload.path, event.payload.key);
-    });
-    return () => {
-      alive = false;
-      void stop.then((unlisten) => unlisten());
-    };
-  }, [pushIcon]);
 
   // 每次呼出都重播一次入场：窗口是常驻的，页面的 CSS 动画只在加载时跑一次，
   // 不重挂的话第一回之后就是「啪」地出现。后端 reveal 完发 launcher-shown。
@@ -744,8 +647,6 @@ function Launcher() {
   // 读当前这一层：名字流式推过来，图标按可见范围再补。
   useEffect(() => {
     let alive = true;
-    viewToken.current += 1;
-    const token = viewToken.current;
     const viewKey = `${scope.kind}|${scope.kind === "folder" ? scope.base : ""}|${path}`;
     const newView = viewKey !== viewKeyRef.current;
     viewKeyRef.current = viewKey;
@@ -801,38 +702,17 @@ function Launcher() {
       setItems([]);
       setLoading(true);
       if (newView && gridRef.current) gridRef.current.scrollTop = 0;
-      const channel = new Channel<LauncherPage>();
-      const known = new Set<string>();
-      const pending: LauncherItem[] = [];
-      let frame = 0;
-      const flush = () => {
-        frame = 0;
-        if (!alive || token !== viewToken.current || !pending.length) return;
-        const fresh = pending.splice(0);
-        setItems((previous) => previous.concat(fresh));
-        requestAnimationFrame(restoreScroll);
-      };
-      channel.onmessage = (page) => {
-        if (!alive || token !== viewToken.current) return;
-        for (const item of page.items) {
-          if (known.has(item.path)) continue;
-          known.add(item.path);
-          pending.push(item);
-        }
-        if (page.done) {
-          if (frame) cancelAnimationFrame(frame);
-          flush();
-        } else if (!frame) {
-          frame = requestAnimationFrame(flush);
-        }
-        if (page.done) setLoading(false);
-      };
       try {
-        await invoke("launcher_items_stream", { path: target, onPage: channel });
+        await streamDirectory(target, () => alive, (batch) => {
+          setItems((previous) => previous.concat(batch));
+          requestAnimationFrame(() => {
+            if (alive) restoreScroll();
+          });
+        });
       } catch (error) {
-        if (alive && token === viewToken.current) showToastRef.current(String(error));
+        if (alive) showToastRef.current(String(error));
       } finally {
-        if (alive && token === viewToken.current) setLoading(false);
+        if (alive) setLoading(false);
       }
     };
     void run();
@@ -2910,8 +2790,7 @@ function Launcher() {
                       }}
                       onError={() => {
                         // 缓存被清掉了：放回字形，下次可见时重新要。
-                        delete iconRef.current[item.path];
-                        setIconByPath({ ...iconRef.current });
+                        forgetIcon(item.path);
                       }}
                     />
                   ) : (

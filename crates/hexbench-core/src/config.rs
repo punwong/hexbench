@@ -154,7 +154,6 @@ pub struct UpdateSettings {
     pub dismissed_version: String,
 }
 
-
 /// 面板里的一个网址。
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -534,7 +533,11 @@ impl FenceSettings {
 
     /// 和快捷面板的后端规则一致：非法 / 过小的值按 100，最多 150。
     pub fn clamp_zoom(&mut self) {
-        self.zoom = if (100..=150).contains(&self.zoom) { self.zoom } else { 100 };
+        self.zoom = if (100..=150).contains(&self.zoom) {
+            self.zoom
+        } else {
+            100
+        };
     }
 
     /// 手改配置 / 旧版本留下的规则值收拾干净：扩展名统一成小写不带点、
@@ -564,7 +567,9 @@ impl FenceSettings {
 
     /// 归一化矩形是否可用（手改配置 / 旧版本可能留下坏值）。
     pub fn has_valid_geometry(&self) -> bool {
-        let finite = [self.x, self.y, self.w, self.h].iter().all(|value| value.is_finite());
+        let finite = [self.x, self.y, self.w, self.h]
+            .iter()
+            .all(|value| value.is_finite());
         finite && self.w > 0.02 && self.h > 0.02 && self.x >= -0.5 && self.y >= -0.5
     }
 }
@@ -606,7 +611,11 @@ pub fn merge_desktop_from_sync(remote: &mut DesktopSettings, live: &DesktopSetti
             // 标题、绑定路径、规则是「定义」，跟随远端；其余是本机运行状态。
             fence.title = title;
             // 收纳盒的幕后目录是本机建的，别的机器上没有这个路径。
-            fence.path = if kind.is_bucket() { local.path.clone() } else { path };
+            fence.path = if kind.is_bucket() {
+                local.path.clone()
+            } else {
+                path
+            };
             fence.kind = kind;
             fence.rules = rules;
             fence.rules_auto = rules_auto;
@@ -912,7 +921,11 @@ pub struct UiSettings {
 
 impl Default for UiSettings {
     fn default() -> Self {
-        Self { theme: Theme::System, language: "auto".to_string(), onboarded: false }
+        Self {
+            theme: Theme::System,
+            language: "auto".to_string(),
+            onboarded: false,
+        }
     }
 }
 
@@ -940,14 +953,17 @@ pub struct MetaSettings {
 
 impl Default for MetaSettings {
     fn default() -> Self {
-        Self { schema: 1, updated_at: 0, device_id: String::new() }
+        Self {
+            schema: 1,
+            updated_at: 0,
+            device_id: String::new(),
+        }
     }
 }
 
 /// `%APPDATA%\io.github.hexbench\config.json`
 pub fn default_path() -> Option<PathBuf> {
-    std::env::var_os("APPDATA")
-        .map(|appdata| PathBuf::from(appdata).join(APP_DIR).join("config.json"))
+    std::env::var_os("APPDATA").map(|appdata| PathBuf::from(appdata).join(APP_DIR).join("config.json"))
 }
 
 fn backup_path(path: &Path) -> PathBuf {
@@ -1011,7 +1027,9 @@ fn migrate(config: &mut Config) {
 
 /// 老版快捷语独立归档，文件存在但内容不同时保留原字段，不覆盖用户备份。
 pub fn archive_phrases(path: &Path, config: &mut Config) -> io::Result<()> {
-    let Some(phrases) = &config.legacy_phrases else { return Ok(()) };
+    let Some(phrases) = &config.legacy_phrases else {
+        return Ok(());
+    };
     let archive = path.with_file_name("hexbench-phrases-v2.json");
     let data = serde_json::to_vec_pretty(phrases).map_err(io::Error::other)?;
     match fs::OpenOptions::new().create_new(true).write(true).open(&archive) {
@@ -1034,14 +1052,29 @@ pub fn apply_patch(live: &Config, patch: &serde_json::Value) -> Result<Config, S
             next[section] = change.clone();
             continue;
         }
-        if !matches!(section.as_str(), "trigger" | "guard" | "hotkeys" | "launcher" | "notes"
-            | "desktop" | "profiles" | "keyboard" | "updates" | "ui") {
+        if !matches!(
+            section.as_str(),
+            "trigger"
+                | "guard"
+                | "hotkeys"
+                | "launcher"
+                | "notes"
+                | "desktop"
+                | "profiles"
+                | "keyboard"
+                | "updates"
+                | "ui"
+        ) {
             return Err(format!("未知设置项 {section}"));
         }
         for (field, value) in change.as_object().ok_or("设置分组格式无效")? {
-            if matches!((section.as_str(), field.as_str()),
-                ("keyboard", "iconX" | "iconY") | ("desktop", "fences") | ("notes", "pinned")
-                | ("profiles", "items" | "active")) {
+            if matches!(
+                (section.as_str(), field.as_str()),
+                ("keyboard", "iconX" | "iconY")
+                    | ("desktop", "fences")
+                    | ("notes", "pinned")
+                    | ("profiles", "items" | "active")
+            ) {
                 return Err(format!("此设置由后台管理 {section}.{field}"));
             }
             if next[section].get(field).is_none() {
@@ -1051,44 +1084,6 @@ pub fn apply_patch(live: &Config, patch: &serde_json::Value) -> Result<Config, S
         }
     }
     serde_json::from_value(next).map_err(|error| error.to_string())
-}
-
-#[cfg(test)]
-mod patch_tests {
-    use super::*;
-
-    #[test]
-    fn legacy_archive_is_idempotent_and_never_overwrites_another_copy() {
-        let path = std::env::temp_dir().join(format!("hexbench-archive-{}-{}", std::process::id(),
-            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
-        fs::create_dir(&path).unwrap();
-        let file = path.join("config.json");
-        let mut live = Config { legacy_phrases: Some(serde_json::json!({"items":[{"text":"keep"}]})), ..Config::default() };
-        let mut duplicate = live.clone();
-        archive_phrases(&file, &mut live).unwrap();
-        archive_phrases(&file, &mut duplicate).unwrap();
-        assert!(live.legacy_phrases.is_none());
-        live.legacy_phrases = Some(serde_json::json!({"items":[]}));
-        assert!(archive_phrases(&file, &mut live).is_err());
-        assert!(live.legacy_phrases.is_some());
-        let saved = path.join("hexbench-phrases-v2.json");
-        assert!(fs::read_to_string(&saved).unwrap().contains("keep"));
-        fs::remove_file(saved).unwrap();
-        fs::remove_dir(path).unwrap();
-    }
-
-    #[test]
-    fn patches_preserve_runtime_fields_and_reject_invalid_types() {
-        let mut live = Config::default();
-        live.keyboard.icon_x = -720;
-        live.sync.password = "protected".into();
-        let changed = apply_patch(&live, &serde_json::json!({"keyboard":{"sizePercent":55}})).unwrap();
-        assert_eq!(changed.keyboard.icon_x, -720);
-        assert_eq!(changed.keyboard.size_percent, 55);
-        assert_eq!(changed.sync, live.sync);
-        assert!(apply_patch(&live, &serde_json::json!({"keyboard":{"iconX":0}})).is_err());
-        assert!(apply_patch(&live, &serde_json::json!({"enabled":"false"})).is_err());
-    }
 }
 
 /// 解析不了的文件不删也不覆盖，改名留档，免得用户以为配置丢了。
@@ -1130,9 +1125,7 @@ static SAVE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 /// Write via a temporary file and `rename`, keeping the previous file as `.bak`.
 pub fn save(path: &Path, config: &Config) -> io::Result<()> {
-    let _guard = SAVE_LOCK
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let _guard = SAVE_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir)?;
     }
@@ -1154,6 +1147,53 @@ pub fn save(path: &Path, config: &Config) -> io::Result<()> {
 }
 
 #[cfg(test)]
+mod patch_tests {
+    use super::*;
+
+    #[test]
+    fn legacy_archive_is_idempotent_and_never_overwrites_another_copy() {
+        let path = std::env::temp_dir().join(format!(
+            "hexbench-archive-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir(&path).unwrap();
+        let file = path.join("config.json");
+        let mut live = Config {
+            legacy_phrases: Some(serde_json::json!({"items":[{"text":"keep"}]})),
+            ..Config::default()
+        };
+        let mut duplicate = live.clone();
+        archive_phrases(&file, &mut live).unwrap();
+        archive_phrases(&file, &mut duplicate).unwrap();
+        assert!(live.legacy_phrases.is_none());
+        live.legacy_phrases = Some(serde_json::json!({"items":[]}));
+        assert!(archive_phrases(&file, &mut live).is_err());
+        assert!(live.legacy_phrases.is_some());
+        let saved = path.join("hexbench-phrases-v2.json");
+        assert!(fs::read_to_string(&saved).unwrap().contains("keep"));
+        fs::remove_file(saved).unwrap();
+        fs::remove_dir(path).unwrap();
+    }
+
+    #[test]
+    fn patches_preserve_runtime_fields_and_reject_invalid_types() {
+        let mut live = Config::default();
+        live.keyboard.icon_x = -720;
+        live.sync.password = "protected".into();
+        let changed = apply_patch(&live, &serde_json::json!({"keyboard":{"sizePercent":55}})).unwrap();
+        assert_eq!(changed.keyboard.icon_x, -720);
+        assert_eq!(changed.keyboard.size_percent, 55);
+        assert_eq!(changed.sync, live.sync);
+        assert!(apply_patch(&live, &serde_json::json!({"keyboard":{"iconX":0}})).is_err());
+        assert!(apply_patch(&live, &serde_json::json!({"enabled":"false"})).is_err());
+    }
+}
+
+#[cfg(test)]
 mod display_profile_tests {
     use super::*;
     use crate::model::{Monitor, Rect};
@@ -1169,7 +1209,10 @@ mod display_profile_tests {
 
     #[test]
     fn signature_ignores_order_and_device_names() {
-        let a = [monitor(0, 0, 3440, 1440, true), monitor(-1080, -232, 1080, 1920, false)];
+        let a = [
+            monitor(0, 0, 3440, 1440, true),
+            monitor(-1080, -232, 1080, 1920, false),
+        ];
         let mut b = a.clone();
         b.reverse();
         // 设备名不同、顺序不同，指纹应该一样：插拔 / 重启后编号会变。
@@ -1194,16 +1237,16 @@ mod display_profile_tests {
         assert!(summary.contains("3440×1440 主屏 @0,0"), "{summary}");
 
         // 少一块就不算同一个组合。
-        assert_ne!(
-            display_signature(&screens),
-            display_signature(&screens[..2])
-        );
+        assert_ne!(display_signature(&screens), display_signature(&screens[..2]));
     }
 
     #[test]
     fn signature_changes_with_the_setup() {
         let single = [monitor(0, 0, 3440, 1440, true)];
-        let with_second = [monitor(0, 0, 3440, 1440, true), monitor(-1080, -232, 1080, 1920, false)];
+        let with_second = [
+            monitor(0, 0, 3440, 1440, true),
+            monitor(-1080, -232, 1080, 1920, false),
+        ];
         // 接上 / 关掉虚拟屏：布局不同，指纹必须不同，否则不会切方案。
         assert_ne!(display_signature(&single), display_signature(&with_second));
         assert!(display_summary(&single).contains("3440×1440"));
@@ -1370,24 +1413,39 @@ mod tests {
         assert_eq!(config.desktop.opacity, DESKTOP_OPACITY_MIN);
         assert!(!config.desktop.frosted);
 
-        let mut desktop = DesktopSettings { opacity: 999, ..DesktopSettings::default() };
+        let mut desktop = DesktopSettings {
+            opacity: 999,
+            ..DesktopSettings::default()
+        };
         desktop.clamp_opacity();
         assert_eq!(desktop.opacity, 100);
     }
 
     #[test]
     fn fence_zoom_and_geometry_are_sanitised() {
-        let mut fence = FenceSettings { zoom: 999, ..FenceSettings::default() };
+        let mut fence = FenceSettings {
+            zoom: 999,
+            ..FenceSettings::default()
+        };
         fence.clamp_zoom();
         assert_eq!(fence.zoom, 100);
-        let mut fence = FenceSettings { zoom: 130, ..FenceSettings::default() };
+        let mut fence = FenceSettings {
+            zoom: 130,
+            ..FenceSettings::default()
+        };
         fence.clamp_zoom();
         assert_eq!(fence.zoom, 130);
 
         assert!(FenceSettings::default().has_valid_geometry());
-        let broken = FenceSettings { w: 0.0, ..FenceSettings::default() };
+        let broken = FenceSettings {
+            w: 0.0,
+            ..FenceSettings::default()
+        };
         assert!(!broken.has_valid_geometry());
-        let nan = FenceSettings { x: f64::NAN, ..FenceSettings::default() };
+        let nan = FenceSettings {
+            x: f64::NAN,
+            ..FenceSettings::default()
+        };
         assert!(!nan.has_valid_geometry());
     }
 
@@ -1451,7 +1509,11 @@ mod tests {
     fn settings_save_cannot_resurrect_or_move_fences() {
         let live = DesktopSettings {
             enabled: true,
-            fences: vec![FenceSettings { id: "f1".into(), x: 0.4, ..FenceSettings::default() }],
+            fences: vec![FenceSettings {
+                id: "f1".into(),
+                x: 0.4,
+                ..FenceSettings::default()
+            }],
             ..DesktopSettings::default()
         };
         // 设置窗口打开时的旧快照：没有刚拖好的位置，还留着一个已经删掉的格子。
@@ -1459,8 +1521,15 @@ mod tests {
             enabled: false,
             keep_on_show_desktop: false,
             fences: vec![
-                FenceSettings { id: "f1".into(), x: 0.1, ..FenceSettings::default() },
-                FenceSettings { id: "gone".into(), ..FenceSettings::default() },
+                FenceSettings {
+                    id: "f1".into(),
+                    x: 0.1,
+                    ..FenceSettings::default()
+                },
+                FenceSettings {
+                    id: "gone".into(),
+                    ..FenceSettings::default()
+                },
             ],
             ..DesktopSettings::default()
         };
@@ -1485,7 +1554,11 @@ mod tests {
                     zoom: 120,
                     ..FenceSettings::default()
                 },
-                FenceSettings { id: "f2".into(), path: "D:/only-local".into(), ..FenceSettings::default() },
+                FenceSettings {
+                    id: "f2".into(),
+                    path: "D:/only-local".into(),
+                    ..FenceSettings::default()
+                },
             ],
             ..DesktopSettings::default()
         };
@@ -1499,7 +1572,11 @@ mod tests {
                     zoom: 60,
                     ..FenceSettings::default()
                 },
-                FenceSettings { id: "f3".into(), path: "E:/new".into(), ..FenceSettings::default() },
+                FenceSettings {
+                    id: "f3".into(),
+                    path: "E:/new".into(),
+                    ..FenceSettings::default()
+                },
             ],
             ..DesktopSettings::default()
         };
@@ -1510,8 +1587,14 @@ mod tests {
         assert_eq!(f1.path, "E:/remote");
         assert_eq!(f1.x, 0.3, "几何留在本机");
         assert_eq!(f1.zoom, 120, "缩放留在本机");
-        assert!(remote.fences.iter().any(|fence| fence.id == "f2"), "本机独有的格子不能丢");
-        assert!(remote.fences.iter().any(|fence| fence.id == "f3"), "远端新增的格子要进来");
+        assert!(
+            remote.fences.iter().any(|fence| fence.id == "f2"),
+            "本机独有的格子不能丢"
+        );
+        assert!(
+            remote.fences.iter().any(|fence| fence.id == "f3"),
+            "远端新增的格子要进来"
+        );
     }
 
     #[test]

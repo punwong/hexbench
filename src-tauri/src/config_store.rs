@@ -1,5 +1,7 @@
 //! Single disk writer. Take a fresh snapshot *after* acquiring the write gate.
 //! Callers must release Shared before entering this module. No I/O under Shared.
+use super::desktop::wake_fence_manager;
+use super::keyboard::restore_keyboard_icon;
 use super::*;
 
 static WRITER: Mutex<()> = Mutex::new(());
@@ -7,7 +9,12 @@ static WRITER: Mutex<()> = Mutex::new(());
 impl AppState {
     pub(super) fn persist_current(&self) -> std::io::Result<()> {
         let _writer = WRITER.lock().unwrap_or_else(|e| e.into_inner());
-        let current = self.shared.lock().unwrap_or_else(|e| e.into_inner()).config.clone();
+        let current = self
+            .shared
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .config
+            .clone();
         config::save(&self.config_path, &current)
     }
 
@@ -40,11 +47,16 @@ pub(super) fn notify(app: &AppHandle, before: &Config, after: &Config) {
     if before.launcher.gestures != after.launcher.gestures {
         push_gestures_to_windows(app, &after.launcher.gestures);
     }
-    if before.hotkeys != after.hotkeys || before.keyboard.hotkey != after.keyboard.hotkey
-        || before.keyboard.enabled != after.keyboard.enabled || before.launcher.enabled != after.launcher.enabled {
+    if before.hotkeys != after.hotkeys
+        || before.keyboard.hotkey != after.keyboard.hotkey
+        || before.keyboard.enabled != after.keyboard.enabled
+        || before.launcher.enabled != after.launcher.enabled
+    {
         register_hotkeys(app);
     }
-    if before.keyboard.enabled != after.keyboard.enabled || before.keyboard.floating_icon != after.keyboard.floating_icon {
+    if before.keyboard.enabled != after.keyboard.enabled
+        || before.keyboard.floating_icon != after.keyboard.floating_icon
+    {
         restore_keyboard_icon(app);
     }
     if before.desktop != after.desktop {

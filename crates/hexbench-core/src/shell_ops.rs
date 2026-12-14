@@ -12,19 +12,18 @@
 
 use std::path::{Path, PathBuf};
 
-use windows::core::{Interface, HSTRING, PCWSTR};
 use windows::Win32::Foundation::SIZE;
 use windows::Win32::Graphics::Gdi::{
-    DeleteObject, GetDC, GetDIBits, GetObjectW, ReleaseDC, BITMAP, BITMAPINFO, BITMAPINFOHEADER,
-    BI_RGB, DIB_RGB_COLORS, HBITMAP,
+    BI_RGB, BITMAP, BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS, DeleteObject, GetDC, GetDIBits, GetObjectW,
+    HBITMAP, ReleaseDC,
 };
-use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_ALL, COINIT_APARTMENTTHREADED};
+use windows::Win32::System::Com::{CLSCTX_ALL, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx};
 use windows::Win32::UI::Shell::{
-    FileOperation, IFileOperation, ISharedBitmap, IShellItem, IShellItemImageFactory,
-    IThumbnailCache, LocalThumbnailCache, SHCreateItemFromParsingName, FOFX_ADDUNDORECORD,
-    FOF_NOCONFIRMMKDIR, FOF_WANTNUKEWARNING, SIIGBF_BIGGERSIZEOK,
-    SIIGBF_THUMBNAILONLY, WTS_INCACHEONLY,
+    FOF_NOCONFIRMMKDIR, FOF_WANTNUKEWARNING, FOFX_ADDUNDORECORD, FileOperation, IFileOperation,
+    ISharedBitmap, IShellItem, IShellItemImageFactory, IThumbnailCache, LocalThumbnailCache,
+    SHCreateItemFromParsingName, SIIGBF_BIGGERSIZEOK, SIIGBF_THUMBNAILONLY, WTS_INCACHEONLY,
 };
+use windows::core::{HSTRING, Interface, PCWSTR};
 
 fn wide(path: &Path) -> HSTRING {
     // SHCreateItemFromParsingName 不吃 "D:/a/b.md" 这种正斜杠路径，会回
@@ -72,8 +71,8 @@ pub fn move_into(sources: &[PathBuf], dest: &Path) -> Result<usize, String> {
         operation
             .SetOperationFlags(flags)
             .map_err(|error| error.to_string())?;
-        let target: IShellItem = SHCreateItemFromParsingName(&wide(dest), None)
-            .map_err(|error| format!("目标文件夹: {error}"))?;
+        let target: IShellItem =
+            SHCreateItemFromParsingName(&wide(dest), None).map_err(|error| format!("目标文件夹: {error}"))?;
         let mut queued = 0usize;
         for source in sources {
             let item: IShellItem = SHCreateItemFromParsingName(&wide(source), None)
@@ -120,9 +119,7 @@ pub fn rename(path: &Path, new_name: &str) -> Result<(), String> {
         operation
             .RenameItem(&item, PCWSTR(new_wide.as_ptr()), None)
             .map_err(|error| error.to_string())?;
-        operation
-            .PerformOperations()
-            .map_err(|error| error.to_string())?;
+        operation.PerformOperations().map_err(|error| error.to_string())?;
         if operation
             .GetAnyOperationsAborted()
             .map_err(|error| error.to_string())?
@@ -146,7 +143,9 @@ pub fn trash(sources: &[PathBuf]) -> Result<usize, String> {
             .map_err(|error| format!("IFileOperation: {error}"))?;
         // FOF_ALLOWUNDO：进回收站；不加 FOF_NOCONFIRMATION，让系统弹确认。
         operation
-            .SetOperationFlags(windows::Win32::UI::Shell::FOF_ALLOWUNDO | FOFX_ADDUNDORECORD | FOF_WANTNUKEWARNING)
+            .SetOperationFlags(
+                windows::Win32::UI::Shell::FOF_ALLOWUNDO | FOFX_ADDUNDORECORD | FOF_WANTNUKEWARNING,
+            )
             .map_err(|error| error.to_string())?;
         let mut queued = 0usize;
         for source in sources {
@@ -232,8 +231,8 @@ pub fn copy_into(sources: &[PathBuf], dest: &Path) -> Result<usize, String> {
         operation
             .SetOperationFlags(FOF_NOCONFIRMMKDIR | FOFX_ADDUNDORECORD | FOF_WANTNUKEWARNING)
             .map_err(|error| error.to_string())?;
-        let target: IShellItem = SHCreateItemFromParsingName(&wide(dest), None)
-            .map_err(|error| format!("目标文件夹: {error}"))?;
+        let target: IShellItem =
+            SHCreateItemFromParsingName(&wide(dest), None).map_err(|error| format!("目标文件夹: {error}"))?;
         let mut queued = 0usize;
         for source in sources {
             let item: IShellItem = SHCreateItemFromParsingName(&wide(source), None)
@@ -280,7 +279,7 @@ pub fn clipboard_set_files(paths: &[PathBuf], cut: bool) -> Result<(), String> {
     use windows::Win32::System::DataExchange::{
         CloseClipboard, EmptyClipboard, RegisterClipboardFormatW, SetClipboardData,
     };
-    use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
+    use windows::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock};
     use windows::Win32::System::Ole::CF_HDROP;
 
     if paths.is_empty() {
@@ -320,11 +319,7 @@ pub fn clipboard_set_files(paths: &[PathBuf], cut: bool) -> Result<(), String> {
             f_nc: 0,
             f_wide: 1,
         };
-        std::ptr::copy_nonoverlapping(
-            &drop_files as *const DropFiles as *const u8,
-            pointer,
-            header,
-        );
+        std::ptr::copy_nonoverlapping(&drop_files as *const DropFiles as *const u8, pointer, header);
         std::ptr::copy_nonoverlapping(
             payload.as_ptr() as *const u8,
             pointer.add(header),
@@ -336,9 +331,10 @@ pub fn clipboard_set_files(paths: &[PathBuf], cut: bool) -> Result<(), String> {
             return Err("剪贴板被其他程序占用，稍后再试".to_string());
         }
         let _ = EmptyClipboard();
-        if let Err(error) =
-            SetClipboardData(CF_HDROP.0 as u32, Some(windows::Win32::Foundation::HANDLE(handle.0)))
-        {
+        if let Err(error) = SetClipboardData(
+            CF_HDROP.0 as u32,
+            Some(windows::Win32::Foundation::HANDLE(handle.0)),
+        ) {
             // 失败也要把剪贴板交还，否则会把其他程序挡在外面；失败时
             // SetClipboardData 不会接管这块内存，得自己释放。
             let _ = CloseClipboard();
@@ -356,13 +352,15 @@ pub fn clipboard_set_files(paths: &[PathBuf], cut: bool) -> Result<(), String> {
             if !cell.is_null() {
                 *cell = effect;
                 let _ = GlobalUnlock(extra);
-                let written =
-                    SetClipboardData(format, Some(windows::Win32::Foundation::HANDLE(extra.0)));
+                let written = SetClipboardData(format, Some(windows::Win32::Foundation::HANDLE(extra.0)));
                 if let Err(error) = &written {
                     log::warn!("clipboard: drop effect 写入失败 format={format}: {error}");
                     let _ = GlobalFree(Some(extra));
                 }
-                log::debug!("clipboard: wrote effect={effect} format={format} ok={}", written.is_ok());
+                log::debug!(
+                    "clipboard: wrote effect={effect} format={format} ok={}",
+                    written.is_ok()
+                );
             } else {
                 let _ = GlobalFree(Some(extra));
             }
@@ -436,14 +434,14 @@ fn clipboard_read_files() -> Option<(Vec<PathBuf>, Option<u32>)> {
         let format = RegisterClipboardFormatW(windows::core::PCWSTR(name.as_ptr()));
         let mut effect_value = None;
         if let Ok(effect_handle) = GetClipboardData(format) {
-            let pointer = windows::Win32::System::Memory::GlobalLock(
-                windows::Win32::Foundation::HGLOBAL(effect_handle.0),
-            ) as *const u32;
+            let pointer = windows::Win32::System::Memory::GlobalLock(windows::Win32::Foundation::HGLOBAL(
+                effect_handle.0,
+            )) as *const u32;
             if !pointer.is_null() {
                 effect_value = Some(*pointer);
-                let _ = windows::Win32::System::Memory::GlobalUnlock(
-                    windows::Win32::Foundation::HGLOBAL(effect_handle.0),
-                );
+                let _ = windows::Win32::System::Memory::GlobalUnlock(windows::Win32::Foundation::HGLOBAL(
+                    effect_handle.0,
+                ));
             }
         }
         let _ = CloseClipboard();
@@ -477,11 +475,7 @@ pub fn paste_into(dest: &Path) -> Result<usize, String> {
         log::warn!("paste: every clipboard entry is gone");
         return Err("文件已经不在了".to_string());
     }
-    log::info!(
-        "paste: {} items cut={cut} -> {}",
-        paths.len(),
-        dest.display()
-    );
+    log::info!("paste: {} items cut={cut} -> {}", paths.len(), dest.display());
     if cut {
         let moved = move_into(&paths, dest)?;
         log::info!("paste: moved {moved}");
@@ -511,8 +505,7 @@ pub fn clipboard_has_image() -> bool {
     unsafe {
         IsClipboardFormatAvailable(CF_DIB.0 as u32).is_ok()
             || IsClipboardFormatAvailable(CF_BITMAP.0 as u32).is_ok()
-            || png_clipboard_format()
-                .is_some_and(|format| IsClipboardFormatAvailable(format).is_ok())
+            || png_clipboard_format().is_some_and(|format| IsClipboardFormatAvailable(format).is_ok())
     }
 }
 
@@ -589,9 +582,7 @@ unsafe fn read_clipboard_image() -> Option<Vec<u8>> {
     if unsafe { IsClipboardFormatAvailable(CF_BITMAP.0 as u32) }.is_ok() {
         if let Ok(handle) = unsafe { GetClipboardData(CF_BITMAP.0 as u32) } {
             if !handle.is_invalid() {
-                if let Some((rgba, width, height)) =
-                    unsafe { bitmap_to_rgba(HBITMAP(handle.0)) }
-                {
+                if let Some((rgba, width, height)) = unsafe { bitmap_to_rgba(HBITMAP(handle.0)) } {
                     return encode_png(width, height, &rgba);
                 }
             }
@@ -656,8 +647,8 @@ fn dib_to_rgba(dib: &[u8]) -> Option<(Vec<u8>, u32, u32)> {
     let mut rgba = vec![0u8; width * height * 4];
     // 32 位 DIB 的 alpha 常常整片是 0（GDI 截图就是），那是「没有 alpha」而不是
     // 全透明——照搬会把整张图存成透明的。
-    let opaque = bytes_per_pixel == 3
-        || (0..width * height).all(|pixel| dib[header_size + pixel * 4 + 3] == 0);
+    let opaque =
+        bytes_per_pixel == 3 || (0..width * height).all(|pixel| dib[header_size + pixel * 4 + 3] == 0);
     for y in 0..height {
         // DIB 默认自下而上；高度为负时才是自上而下。
         let row = if top_down { y } else { height - 1 - y };
@@ -802,16 +793,12 @@ pub fn restore_trashed(original: &std::path::Path) -> Result<(), String> {
         }
     }
     let Some((_, metadata, payload)) = best else {
-        return Err(format!(
-            "回收站里找不到 {}（可能已经被清空）",
-            original.display()
-        ));
+        return Err(format!("回收站里找不到 {}（可能已经被清空）", original.display()));
     };
     if let Some(parent) = original.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
-    std::fs::rename(&payload, original)
-        .map_err(|error| format!("还原 {}: {error}", original.display()))?;
+    std::fs::rename(&payload, original).map_err(|error| format!("还原 {}: {error}", original.display()))?;
     let _ = std::fs::remove_file(&metadata);
     log::info!("restore: {} 已还原", original.display());
     Ok(())
@@ -823,8 +810,7 @@ pub fn thumbnail_cached_rgba(path: &Path, size: u32) -> Option<(Vec<u8>, u32, u3
     // SAFETY: 位图归 ISharedBitmap 所有（Detach 才会转移所有权），读完随接口
     // 一起释放，这里不能 DeleteObject。
     unsafe {
-        let cache: IThumbnailCache =
-            CoCreateInstance(&LocalThumbnailCache, None, CLSCTX_ALL).ok()?;
+        let cache: IThumbnailCache = CoCreateInstance(&LocalThumbnailCache, None, CLSCTX_ALL).ok()?;
         let item: IShellItem = SHCreateItemFromParsingName(&wide(path), None).ok()?;
         let mut thumb: Option<ISharedBitmap> = None;
         cache
@@ -930,7 +916,7 @@ pub fn data_object_for(paths: &[PathBuf]) -> Option<*mut std::ffi::c_void> {
         use windows::Win32::System::Com::CoTaskMemFree;
         use windows::Win32::UI::Shell::Common::ITEMIDLIST;
         use windows::Win32::UI::Shell::{
-            SHCreateShellItemArrayFromIDLists, SHParseDisplayName, BHID_DataObject,
+            BHID_DataObject, SHCreateShellItemArrayFromIDLists, SHParseDisplayName,
         };
 
         let mut pidls: Vec<*const ITEMIDLIST> = Vec::new();

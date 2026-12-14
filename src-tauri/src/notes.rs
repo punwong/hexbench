@@ -1,0 +1,788 @@
+use super::launcher_window::{LAUNCHER_RETURN, hide_launcher, launcher_appearance, reveal_launcher};
+use super::*;
+
+// ---------- 收藏（笔记） ----------
+
+/// 配置里留空就是默认目录；每次调用顺手把目录建好。
+fn notes_root(state: &AppState) -> Result<PathBuf, String> {
+    let folder = state
+        .shared
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .config
+        .notes
+        .folder
+        .clone();
+    hexbench_core::notes::resolve_root(&folder)
+}
+
+/// 在主线程上跑一段代码并把结果带回来。`force_foreground` 必须在窗口自己的
+/// 线程上调用（跨线程 `SetFocus` 会互相等），所以发送时用它排队。
+fn on_main_thread<T: Send + 'static>(
+    app: &AppHandle,
+    task: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, String> {
+    let (sender, receiver) = std::sync::mpsc::channel();
+    app.run_on_main_thread(move || {
+        let _ = sender.send(task());
+    })
+    .map_err(|error| error.to_string())?;
+    receiver
+        .recv_timeout(Duration::from_secs(3))
+        .map_err(|_| "主线程没有响应".to_string())
+}
+
+/// 把收起来的呼出面板恢复出来（发送失败时用，避免用户以为面板丢了）。
+fn reshow_launcher(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window("launcher") {
+        reveal_launcher(&window, launcher_appearance(app));
+    }
+}
+
+/// 收藏变化广播。
+///
+/// `id` 是变化后的笔记（删除时是被删掉的那条），窗口据此决定要不要重读；
+/// `source` 是写进磁盘的便签窗口标签 —— 自己保存不该再收一遍自己的回声，
+/// 否则正在输入的正文会被重读覆盖、撤销记录也会被清掉。
+#[derive(Clone, Serialize)]
+struct NotesChanged {
+    id: Option<String>,
+    source: Option<String>,
+}
+
+#[tauri::command(async)]
+pub(super) fn notes_list(
+    state: State<'_, AppState>,
+) -> Result<Vec<hexbench_core::notes::NoteSummary>, String> {
+    let root = notes_root(&state)?;
+    hexbench_core::notes::list(&root)
+}
+
+#[tauri::command(async)]
+pub(super) fn notes_read(
+    id: String,
+    state: State<'_, AppState>,
+) -> Result<hexbench_core::notes::NoteFile, String> {
+    let root = notes_root(&state)?;
+    hexbench_core::notes::read(&root, &id)
+}
+
+// 一个目录可同时由面板和多个钉住的窗口编辑，检查版本和落盘必须在同一临界区。
+static NOTE_WRITES: Mutex<()> = Mutex::new(());
+
+#[tauri::command(async)]
+pub(super) fn notes_create(
+    title: Option<String>,
+    state: State<'_, AppState>,
+    app: AppHandle,
+) -> Result<hexbench_core::notes::NoteSummary, String> {
+    let _guard = NOTE_WRITES.lock().unwrap_or_else(|e| e.into_inner());
+    let root = notes_root(&state)?;
+    let note = hexbench_core::notes::create(&root, title.as_deref())?;
+    let _ = app.emit(
+        "notes-changed",
+        NotesChanged {
+            id: Some(note.id.clone()),
+            source: None,
+        },
+    );
+    Ok(note)
+}
+
+#[tauri::command(async)]
+pub(super) fn notes_save(
+    id: String,
+    title: String,
+    body: String,
+    expected_body: String,
+    source: Option<String>,
+    state: State<'_, AppState>,
+    app: AppHandle,
+) -> Result<hexbench_core::notes::NoteSummary, String> {
+    let _guard = NOTE_WRITES.lock().unwrap_or_else(|e| e.into_inner());
+    let root = notes_root(&state)?;
+    if hexbench_core::notes::read(&root, &id)?.body != expected_body {
+        return Err("便签已在别处修改。请复制当前草稿后重新打开，避免覆盖另一份内容".into());
+    }
+    let note = hexbench_core::notes::save(&root, &id, &title, &body)?;
+    // 标题变了文件会改名：钉住的便签要跟着改 id，否则下一次自动保存
+    // 会写到旧文件名上（文件已经不在，保存失败）。
+    if note.id != id {
+        let _ = rename_pin_id(&app, &id, &note.id);
+    }
+    let _ = app.emit(
+        "notes-changed",
+        NotesChanged {
+            id: Some(note.id.clone()),
+            source,
+        },
+    );
+    Ok(note)
+}
+
+#[tauri::command(async)]
+pub(super) fn notes_delete(id: String, state: State<'_, AppState>, app: AppHandle) -> Result<(), String> {
+    let _guard = NOTE_WRITES.lock().unwrap_or_else(|e| e.into_inner());
+    let root = notes_root(&state)?;
+    if note_pins(&app).iter().any(|pin| pin.id == id) {
+        return Err("请先关闭桌面上这条便签，保存草稿后再删除".into());
+    }
+    hexbench_core::notes::delete(&root, &id)?;
+    let _ = app.emit(
+        "notes-changed",
+        NotesChanged {
+            id: Some(id),
+            source: None,
+        },
+    );
+    Ok(())
+}
+
+#[tauri::command(async)]
+pub(super) fn notes_prepare_images(
+    paths: Vec<String>,
+    state: State<'_, AppState>,
+) -> Result<Vec<String>, String> {
+    let _guard = NOTE_WRITES.lock().unwrap_or_else(|e| e.into_inner());
+    let root = notes_root(&state)?;
+    let sources: Vec<_> = paths.into_iter().map(PathBuf::from).collect();
+    hexbench_core::notes::prepare_images(&root, &sources).map(|(refs, _)| refs)
+}
+
+#[tauri::command(async)]
+pub(super) fn notes_import_images(
+    note_id: Option<String>,
+    paths: Vec<String>,
+    state: State<'_, AppState>,
+    app: AppHandle,
+) -> Result<hexbench_core::notes::ImportOutcome, String> {
+    let _guard = NOTE_WRITES.lock().unwrap_or_else(|e| e.into_inner());
+    let root = notes_root(&state)?;
+    let sources: Vec<PathBuf> = paths.iter().map(PathBuf::from).collect();
+    let outcome = hexbench_core::notes::import_images(&root, note_id.as_deref(), &sources)?;
+    log::info!(
+        "notes: imported {} image(s), skipped {} into {}",
+        outcome.imported,
+        outcome.skipped,
+        outcome.note.id
+    );
+    let _ = app.emit(
+        "notes-changed",
+        NotesChanged {
+            id: Some(outcome.note.id.clone()),
+            source: None,
+        },
+    );
+    Ok(outcome)
+}
+
+/// 把一条笔记引用的图片全部放进剪贴板（文件列表，资源管理器 / 聊天工具都能贴）。
+#[tauri::command(async)]
+pub(super) fn notes_copy_images(id: String, state: State<'_, AppState>) -> Result<usize, String> {
+    let root = notes_root(&state)?;
+    let paths = hexbench_core::notes::image_paths(&root, &id)?;
+    if paths.is_empty() {
+        return Err("这条便签里没有图片".to_string());
+    }
+    hexbench_core::shell_ops::clipboard_set_files(&paths, false)?;
+    Ok(paths.len())
+}
+
+/// 面板刷新图钉状态用：只回 id，不重新扫分类（自动保存会频繁触发这个）。
+#[tauri::command]
+pub(super) fn notes_pinned(app: AppHandle) -> Vec<String> {
+    note_pins(&app).into_iter().map(|pin| pin.id).collect()
+}
+
+/// 便签里的链接交给系统浏览器：点在预览里不该把便签窗口本身导航走。
+#[tauri::command]
+pub(super) fn open_url(url: String) -> Result<(), String> {
+    // 只放行网页和邮件链接：笔记是会同步的，同步来的恶意内容不该靠
+    // `ms-settings:` / `steam:` 这类已注册协议把本机程序拉起来。
+    let lower = url.trim().to_ascii_lowercase();
+    let allowed = ["http://", "https://", "mailto:"]
+        .iter()
+        .any(|prefix| lower.starts_with(prefix));
+    if !allowed {
+        log::warn!("open_url: 拒绝非网页协议: {url}");
+        return Err("只支持 http / https / mailto 链接".to_string());
+    }
+    hexbench_core::sys::open_url(&url)
+}
+
+#[tauri::command(async)]
+pub(super) fn notes_folder(state: State<'_, AppState>) -> Result<String, String> {
+    let root = notes_root(&state)?;
+    Ok(root.to_string_lossy().to_string())
+}
+
+/// 默认收藏目录，和配置里写没写自定义目录无关。设置页拿它显示「留空时用哪个」，
+/// 不用在读配置的路径上跟防抖保存抢时间。
+#[tauri::command(async)]
+pub(super) fn notes_default_folder() -> Result<String, String> {
+    hexbench_core::notes::default_root().map(|root| root.to_string_lossy().to_string())
+}
+
+#[tauri::command(async)]
+pub(super) fn notes_open_folder(state: State<'_, AppState>) -> Result<(), String> {
+    let root = notes_root(&state)?;
+    hexbench_core::sys::open_path(&root)
+}
+
+#[tauri::command(async)]
+pub(super) fn notes_delete_selected(
+    folder: String,
+    ids: Vec<String>,
+    state: State<'_, AppState>,
+    app: AppHandle,
+) -> Result<usize, String> {
+    let _guard = NOTE_WRITES.lock().unwrap_or_else(|e| e.into_inner());
+    let root = notes_root(&state)?;
+    if root != PathBuf::from(folder) {
+        return Err("便签目录已变化，请重新选择".into());
+    }
+    if note_pins(&app).iter().any(|pin| ids.contains(&pin.id)) {
+        return Err("请选择未钉住的便签，或先关闭对应桌面窗口".into());
+    }
+    let count = hexbench_core::notes::delete_selected(&root, &ids)?;
+    let _ = app.emit(
+        "notes-changed",
+        NotesChanged {
+            id: None,
+            source: None,
+        },
+    );
+    Ok(count)
+}
+
+// ---------- 便签：钉在桌面上的笔记窗口 ----------
+
+pub(super) const NOTE_LABEL_PREFIX: &str = "note-";
+const NOTE_DEFAULT_W: u32 = 340;
+const NOTE_DEFAULT_H: u32 = 380;
+const NOTE_MIN_W: f64 = 220.0;
+const NOTE_MIN_H: f64 = 160.0;
+const NOTE_MAX_W: u32 = 2400;
+const NOTE_MAX_H: u32 = 1800;
+/// 收起后只剩顶栏：note.html 里 `.note` 的上下边框 + 36px 顶栏。
+const NOTE_HEADER_H: f64 = 38.0;
+
+/// 收起高度按当前缩放算成物理像素（配置里存的是物理像素）。
+fn note_header_px(window: &tauri::WebviewWindow) -> u32 {
+    let scale = window.scale_factor().unwrap_or(1.0);
+    (NOTE_HEADER_H * scale).round() as u32
+}
+
+/// 自定义协议的路径是百分号编码的：图片文件名里有中文 / 空格时先还原。
+pub(super) fn percent_decode(value: &str) -> String {
+    let bytes = value.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] == b'%' && index + 2 < bytes.len() {
+            let hex = std::str::from_utf8(&bytes[index + 1..index + 3]).ok();
+            if let Some(byte) = hex.and_then(|hex| u8::from_str_radix(hex, 16).ok()) {
+                out.push(byte);
+                index += 3;
+                continue;
+            }
+        }
+        out.push(bytes[index]);
+        index += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn note_pins(app: &AppHandle) -> Vec<NotePin> {
+    app.state::<AppState>()
+        .shared
+        .lock()
+        .unwrap()
+        .config
+        .notes
+        .pinned
+        .clone()
+}
+
+/// 把钉住的列表写回配置。内存先改，磁盘失败也只影响下次启动的恢复。
+fn write_note_pins(app: &AppHandle, pins: Vec<NotePin>) -> Result<(), String> {
+    let state = app.state::<AppState>();
+    {
+        let mut shared = state
+            .shared
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        shared.config.notes.pinned = pins;
+    }
+    state.persist_current().map_err(|error| error.to_string())
+}
+
+/// 笔记改名（文件换名）时，把钉住它的便签指向新文件名。
+fn rename_pin_id(app: &AppHandle, old_id: &str, new_id: &str) -> Result<(), String> {
+    let state = app.state::<AppState>();
+    {
+        let mut shared = state
+            .shared
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut changed = false;
+        for pin in &mut shared.config.notes.pinned {
+            if pin.id == old_id {
+                pin.id = new_id.to_string();
+                changed = true;
+            }
+        }
+        if !changed {
+            return Ok(());
+        }
+    }
+    state.persist_current().map_err(|error| error.to_string())
+}
+
+/// 取消某个标签的钉住：只改配置，窗口由调用方关。
+fn unpin_label(app: &AppHandle, label: &str) -> Option<String> {
+    let removed = {
+        let state = app.state::<AppState>();
+        let mut shared = state
+            .shared
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let index = shared
+            .config
+            .notes
+            .pinned
+            .iter()
+            .position(|pin| pin.label == label)?;
+        let pin = shared.config.notes.pinned.remove(index);
+        drop(shared);
+        if let Err(error) = state.persist_current() {
+            log::warn!("note: save pins after unpin failed: {error}");
+        }
+        pin
+    };
+    Some(removed.id)
+}
+
+/// 找一个没被占用的窗口标签：配置里的、以及还没关干净的窗口都算占用。
+fn next_note_label(app: &AppHandle) -> String {
+    let pins = note_pins(app);
+    for index in 1..=u32::MAX {
+        let label = format!("{NOTE_LABEL_PREFIX}{index}");
+        if !pins.iter().any(|pin| pin.label == label) && app.get_webview_window(&label).is_none() {
+            return label;
+        }
+    }
+    format!("{NOTE_LABEL_PREFIX}{}", std::process::id())
+}
+
+/// 钉住的矩形：尺寸夹到合理范围，位置拉回可见的工作区（拔掉副屏、
+/// 分辨率改了以后，别让便签落在屏幕外面找不回来）。
+fn note_rect(pin: &NotePin) -> (i32, i32, u32, u32) {
+    let w = pin.w.clamp(NOTE_MIN_W as u32, NOTE_MAX_W);
+    let h = pin.h.clamp(NOTE_MIN_H as u32, NOTE_MAX_H);
+    let (x, y) = hexbench_core::sys::clamp_to_work_area(pin.x, pin.y, w as i32, h as i32);
+    (x, y, w, h)
+}
+
+fn rects_overlap(a: (i32, i32, u32, u32), b: (i32, i32, u32, u32)) -> bool {
+    let (ax, ay, aw, ah) = a;
+    let (bx, by, bw, bh) = b;
+    ax < bx + bw as i32 && bx < ax + aw as i32 && ay < by + bh as i32 && by < ay + ah as i32
+}
+
+/// 新便签放哪儿：正常放在光标右下；如果会压住正开着的呼出面板，就挪到
+/// 面板旁边——用户刚点完钉子，还要继续用面板，不能被自己的便签挡住。
+fn pin_initial_rect(app: &AppHandle, w: u32, h: u32) -> (i32, i32, u32, u32) {
+    let (cursor_x, cursor_y) = hexbench_core::sys::cursor_pos().unwrap_or((240, 160));
+    let mut x = cursor_x + 40;
+    let mut y = cursor_y + 40;
+    let panel = app.get_webview_window("launcher").and_then(|window| {
+        if !window.is_visible().unwrap_or(false) {
+            return None;
+        }
+        let position = window.outer_position().ok()?;
+        let size = window.outer_size().ok()?;
+        Some((position.x, position.y, size.width, size.height))
+    });
+    if let Some((px, py, pw, ph)) = panel {
+        if rects_overlap((x, y, w, h), (px, py, pw, ph)) {
+            let fits = |fx: i32, fy: i32| {
+                hexbench_core::sys::work_area_at(fx, fy)
+                    .map(|(wx, wy, ww, wh)| {
+                        fx >= wx && fy >= wy && fx + w as i32 <= wx + ww && fy + h as i32 <= wy + wh
+                    })
+                    .unwrap_or(false)
+            };
+            let right = px + pw as i32 + 16;
+            let left = px - w as i32 - 16;
+            let below = py + ph as i32 + 16;
+            if fits(right, py) {
+                x = right;
+                y = py;
+            } else if fits(left, py) {
+                x = left;
+                y = py;
+            } else if fits(px, below) {
+                x = px;
+                y = below;
+            } else {
+                x = right;
+                y = below;
+            }
+        }
+    }
+    let (x, y) = hexbench_core::sys::clamp_to_work_area(x, y, w as i32, h as i32);
+    (x, y, w, h)
+}
+
+/// 建一个便签窗口（先藏着，页面画好了自己叫 `note_ready` 显示）。
+fn build_note_window(app: &AppHandle, pin: &NotePin) -> Result<tauri::WebviewWindow, String> {
+    let (x, y, w, h) = note_rect(pin);
+    let window = WebviewWindowBuilder::new(app, &pin.label, WebviewUrl::App("note.html".into()))
+        .title("HexBench 便签")
+        .additional_browser_args(WEBVIEW_ARGS)
+        .inner_size(w as f64, h as f64)
+        .min_inner_size(NOTE_MIN_W, NOTE_MIN_H)
+        .decorations(false)
+        .resizable(!pin.rolled)
+        .zoom_hotkeys_enabled(false)
+        .transparent(false)
+        .shadow(false)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .focused(false)
+        .visible(false)
+        .build()
+        .map_err(|error| format!("打开便签失败：{error}"))?;
+    // 配置里存的是物理像素，builder 的 inner_size 收的是逻辑尺寸：缩放不是
+    // 100% 的机器上会差一截，这里按物理像素再摆一次（窗口还藏着，看不到跳）。
+    let height = if pin.rolled { note_header_px(&window) } else { h };
+    if pin.rolled {
+        let _ = window.set_min_size(Some(PhysicalSize::new(NOTE_MIN_W as u32, height)));
+    }
+    let _ = window.set_position(PhysicalPosition::new(x, y));
+    let _ = window.set_size(PhysicalSize::new(w, height));
+    if let Ok(hwnd) = window.hwnd() {
+        hexbench_core::sys::round_window_corners(hwnd.0 as isize);
+    }
+    // 页面万一没跑起来（打包漏文件之类），两秒后也要让窗口露出来，
+    // 否则用户只看到「点了钉子，什么都没发生」。
+    let probe = window.clone();
+    thread::spawn(move || {
+        thread::sleep(Duration::from_secs(2));
+        if let Ok(hwnd) = probe.hwnd() {
+            if !hexbench_core::sys::window_visible(hwnd.0 as isize) {
+                hexbench_core::sys::show_window_no_activate(hwnd.0 as isize);
+            }
+        }
+    });
+    Ok(window)
+}
+
+/// 启动时把上次钉住的便签重新摆出来。桌面上的窗口全在后台线程建，
+/// 不拖慢启动；文件已经没了的钉子直接清掉。
+pub(super) fn restore_note_pins(app: AppHandle) {
+    let pins = note_pins(&app);
+    if pins.is_empty() {
+        return;
+    }
+    thread::spawn(move || {
+        thread::sleep(Duration::from_millis(500));
+        let root = match notes_root(&app.state::<AppState>()) {
+            Ok(root) => root,
+            Err(error) => {
+                log::warn!("note: restore skipped: {error}");
+                return;
+            }
+        };
+        let mut kept = Vec::new();
+        let mut changed = false;
+        for pin in pins {
+            if hexbench_core::notes::resolve_note(&root, &pin.id).is_err() {
+                log::info!("note: {} is gone, dropping pin {}", pin.id, pin.label);
+                changed = true;
+                continue;
+            }
+            match build_note_window(&app, &pin) {
+                Ok(_) => kept.push(pin),
+                Err(error) => {
+                    log::warn!("note: restore {} failed: {error}", pin.label);
+                    changed = true;
+                }
+            }
+        }
+        if changed {
+            let _ = write_note_pins(&app, kept);
+        }
+    });
+}
+
+/// 便签页面加载完读一次：标签 → 当前笔记。改名之后页面靠它重新对上 id。
+#[tauri::command(async)]
+pub(super) fn note_state(
+    window: tauri::WebviewWindow,
+    app: AppHandle,
+) -> Result<hexbench_core::notes::NoteFile, String> {
+    let label = window.label().to_string();
+    let pin = note_pins(&app)
+        .into_iter()
+        .find(|pin| pin.label == label)
+        .ok_or_else(|| "这条便签已经取消了".to_string())?;
+    let root = notes_root(&app.state::<AppState>())?;
+    hexbench_core::notes::read(&root, &pin.id)
+}
+
+/// 页面画好了：显示窗口，但不抢焦点（钉的时候用户多半还在面板上打字）。
+#[tauri::command]
+pub(super) fn note_ready(window: tauri::WebviewWindow) {
+    if !window.label().starts_with(NOTE_LABEL_PREFIX) {
+        return;
+    }
+    if let Ok(hwnd) = window.hwnd() {
+        hexbench_core::sys::show_window_no_activate(hwnd.0 as isize);
+    }
+}
+
+/// 钉住一条笔记。已经钉着就把它拿到前面来，不再建第二个窗口。
+#[tauri::command]
+pub(super) async fn notes_pin(id: String, app: AppHandle) -> Result<NotePin, String> {
+    let root = notes_root(&app.state::<AppState>())?;
+    // 文件得真的在：钉一个读不到的便签没有意义。
+    hexbench_core::notes::read(&root, &id)?;
+    if let Some(existing) = note_pins(&app).into_iter().find(|pin| pin.id == id) {
+        if let Some(window) = app.get_webview_window(&existing.label) {
+            let _ = window.show();
+        }
+        return Ok(existing);
+    }
+    let label = next_note_label(&app);
+    let (x, y, w, h) = pin_initial_rect(&app, NOTE_DEFAULT_W, NOTE_DEFAULT_H);
+    let pin = NotePin {
+        id,
+        label,
+        x,
+        y,
+        w,
+        h,
+        rolled: false,
+    };
+    let mut pins = note_pins(&app);
+    pins.push(pin.clone());
+    write_note_pins(&app, pins)?;
+    let handle = app.clone();
+    let build_pin = pin.clone();
+    let built = tauri::async_runtime::spawn_blocking(move || build_note_window(&handle, &build_pin))
+        .await
+        .map_err(|error| error.to_string())?;
+    if let Err(error) = built {
+        // 建不出来就把刚写进配置的钉子撤掉，别留下一个永远不出现的窗口。
+        let pins: Vec<NotePin> = note_pins(&app)
+            .into_iter()
+            .filter(|entry| entry.label != pin.label)
+            .collect();
+        let _ = write_note_pins(&app, pins);
+        return Err(error);
+    }
+    log::info!("note: pinned {} as {}", pin.id, pin.label);
+    Ok(pin)
+}
+
+/// 面板上取消钉住。
+#[tauri::command(async)]
+pub(super) fn notes_unpin(id: String, app: AppHandle) -> Result<(), String> {
+    for pin in note_pins(&app).into_iter().filter(|pin| pin.id == id) {
+        if let Some(window) = app.get_webview_window(&pin.label) {
+            window
+                .emit("note-close-requested", ())
+                .map_err(|e| e.to_string())?;
+        } else {
+            unpin_label(&app, &pin.label);
+            let _ = app.emit(
+                "notes-changed",
+                NotesChanged {
+                    id: Some(id.clone()),
+                    source: None,
+                },
+            );
+        }
+    }
+    Ok(())
+}
+
+/// 便签窗口上的「取消钉住」。
+#[tauri::command]
+pub(super) fn note_unpin(window: tauri::WebviewWindow, app: AppHandle) -> Result<(), String> {
+    let label = window.label().to_string();
+    let id = unpin_label(&app, &label);
+    let _ = app.emit("notes-changed", NotesChanged { id, source: None });
+    window.destroy().map_err(|error| error.to_string())
+}
+
+/// 移动 / 改大小后记下几何（页面那边做了防抖）。
+#[tauri::command(async)]
+pub(super) fn note_geometry(
+    window: tauri::WebviewWindow,
+    x: i32,
+    y: i32,
+    w: u32,
+    h: u32,
+    app: AppHandle,
+) -> Result<(), String> {
+    let label = window.label().to_string();
+    let mut pins = note_pins(&app);
+    let Some(pin) = pins.iter_mut().find(|pin| pin.label == label) else {
+        return Ok(());
+    };
+    // 收起时窗口只有标题栏高：这时收到的尺寸是「收起后」的，不能拿来覆盖
+    // 展开后的高度，只记位置；展开以后 h 会重新报一次。
+    let next_w = if pin.rolled { pin.w } else { w };
+    let next_h = if pin.rolled { pin.h } else { h };
+    if pin.x == x && pin.y == y && pin.w == next_w && pin.h == next_h {
+        return Ok(());
+    }
+    pin.x = x;
+    pin.y = y;
+    pin.w = next_w;
+    pin.h = next_h;
+    write_note_pins(&app, pins)
+}
+
+/// 便签窗收起到只剩标题栏 / 再展开。
+#[tauri::command]
+pub(super) fn note_roll(window: tauri::WebviewWindow, rolled: bool, app: AppHandle) -> Result<(), String> {
+    let label = window.label().to_string();
+    let mut pins = note_pins(&app);
+    let Some(pin) = pins.iter_mut().find(|pin| pin.label == label) else {
+        return Ok(());
+    };
+    if pin.rolled == rolled {
+        return Ok(());
+    }
+    pin.rolled = rolled;
+    let (w, h) = (pin.w, pin.h);
+    write_note_pins(&app, pins)?;
+
+    // 收起的高度比最小高度还小，先放宽下限再改尺寸；展开时按相反顺序。
+    let header = note_header_px(&window);
+    let result = if rolled {
+        let _ = window.set_min_size(Some(PhysicalSize::new(NOTE_MIN_W as u32, header)));
+        let _ = window.set_resizable(false);
+        window
+            .set_size(PhysicalSize::new(w, header))
+            .map_err(|error| error.to_string())
+    } else {
+        let _ = window.set_resizable(true);
+        let _ = window.set_min_size(Some(PhysicalSize::new(
+            NOTE_MIN_W as u32,
+            (NOTE_MIN_H * window.scale_factor().unwrap_or(1.0)).round() as u32,
+        )));
+        window
+            .set_size(PhysicalSize::new(w, h))
+            .map_err(|error| error.to_string())
+    };
+    // 便签窗是用 ShowWindow(SW_SHOWNOACTIVATE) 显示的，tao 内部仍当它是隐藏的；
+    // 一改窗口样式（set_resizable 会整份重设样式位），WS_VISIBLE 就被抹掉了。
+    // 所以改完再按不抢焦点的方式显示一次。
+    if let Ok(hwnd) = window.hwnd() {
+        let raw = hwnd.0 as isize;
+        hexbench_core::sys::show_window_no_activate(raw);
+        // 样式是在 tao 的事件线程上排队的，可能比这一下还晚；稍后再露一次。
+        thread::spawn(move || {
+            thread::sleep(Duration::from_millis(80));
+            hexbench_core::sys::show_window_no_activate(raw);
+        });
+    }
+    result
+}
+
+/// 便签窗打开时问一下自己是不是收起的（配置里记着）。
+#[tauri::command]
+pub(super) fn note_rolled(window: tauri::WebviewWindow, app: AppHandle) -> bool {
+    let label = window.label();
+    note_pins(&app)
+        .into_iter()
+        .find(|pin| pin.label == label)
+        .map(|pin| pin.rolled)
+        .unwrap_or(false)
+}
+
+/// 发送一条笔记：收起面板 → 把焦点还给呼出前的窗口 → 逐字输入。
+///
+/// 这是一次性的「代打」：先确认目标窗口还在、前台确实切回去了，再开始输入。
+/// 目标程序以管理员权限运行时 `SendInput` 会被 UIPI 静默丢掉，所以失败要把
+/// 面板重新叫回来，并给一句人话，而不是让用户对着空输入框发呆。
+#[tauri::command]
+
+pub(super) async fn notes_send(id: String, app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    let (root, send_enter) = {
+        let shared = state
+            .shared
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        (
+            hexbench_core::notes::resolve_root(&shared.config.notes.folder)?,
+            shared.config.notes.send_enter,
+        )
+    };
+    let handle = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let note = hexbench_core::notes::read(&root, &id)?;
+        let text = hexbench_core::notes::send_text(&note.body);
+        if text.is_empty() {
+            return Err("这条便签没有可发送的文字".to_string());
+        }
+        let target = LAUNCHER_RETURN
+            .lock()
+            .ok()
+            .and_then(|slot| *slot)
+            .filter(|hwnd| hexbench_core::sys::window_valid(*hwnd));
+        let Some(target) = target else {
+            return Err("先切到要输入的窗口，再呼出面板".to_string());
+        };
+        hide_launcher(&handle, "note-send");
+        thread::sleep(Duration::from_millis(120));
+        on_main_thread(&handle, move || hexbench_core::sys::force_foreground(target))?;
+        thread::sleep(Duration::from_millis(80));
+        let mut front = hexbench_core::sys::foreground_hwnd();
+        if front != Some(target) {
+            on_main_thread(&handle, move || hexbench_core::sys::force_foreground(target))?;
+            thread::sleep(Duration::from_millis(80));
+            front = hexbench_core::sys::foreground_hwnd();
+        }
+        if front != Some(target) {
+            reshow_launcher(&handle);
+            return Err("无法切回目标窗口，可能已最小化，或被系统拦住".to_string());
+        }
+        if !hexbench_core::sys::type_text(&text) {
+            reshow_launcher(&handle);
+            return Err("发送失败：目标程序可能以管理员权限运行".to_string());
+        }
+        if send_enter && !hexbench_core::sys::press_enter() {
+            reshow_launcher(&handle);
+            return Err("文字已输入，但回车没有发出去".to_string());
+        }
+        log::info!("notes: sent {} char(s) to {target}", text.chars().count());
+        Ok(())
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+/// 把便签的文字放进剪贴板：有的环境里「发送」（模拟按键）没反应，
+/// 复制出来自己粘一下就能用。
+#[tauri::command(async)]
+pub(super) fn notes_copy_text(id: String, state: State<'_, AppState>) -> Result<(), String> {
+    let root = {
+        let shared = state
+            .shared
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        hexbench_core::notes::resolve_root(&shared.config.notes.folder)?
+    };
+    let note = hexbench_core::notes::read(&root, &id)?;
+    let text = hexbench_core::notes::send_text(&note.body);
+    if text.is_empty() {
+        return Err("这条便签没有可复制的文字".to_string());
+    }
+    hexbench_core::sys::set_clipboard_text(&text)
+}

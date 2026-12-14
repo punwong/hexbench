@@ -66,9 +66,8 @@ pub struct ImportOutcome {
 /// 默认收藏目录：「文档\HexBench 收藏」。和收纳盒一样放用户看得见的地方。
 pub fn default_root() -> Result<PathBuf, String> {
     #[cfg(windows)]
-    let base = crate::sys::documents_dir().or_else(|| {
-        std::env::var_os("USERPROFILE").map(|dir| PathBuf::from(dir).join("Documents"))
-    });
+    let base = crate::sys::documents_dir()
+        .or_else(|| std::env::var_os("USERPROFILE").map(|dir| PathBuf::from(dir).join("Documents")));
     #[cfg(not(windows))]
     let base = std::env::var_os("HOME").map(|dir| PathBuf::from(dir).join("Documents"));
     base.map(|dir| dir.join(FOLDER_NAME))
@@ -88,8 +87,7 @@ pub fn resolve_root(configured: &str) -> Result<PathBuf, String> {
 }
 
 fn ensure_root(root: &Path) -> Result<(), String> {
-    fs::create_dir_all(root.join(IMAGES_DIR))
-        .map_err(|error| format!("创建便签目录失败：{error}"))
+    fs::create_dir_all(root.join(IMAGES_DIR)).map_err(|error| format!("创建便签目录失败：{error}"))
 }
 
 /// 标题 → 安全的文件名（不含 `.md`）。
@@ -148,11 +146,7 @@ fn sanitize_file_stem(raw: &str, max: usize) -> String {
     let trimmed = cleaned.trim().trim_matches('.').trim();
     let cut: String = trimmed.chars().take(max).collect();
     let cut = cut.trim().to_string();
-    if cut.is_empty() {
-        "图片".to_string()
-    } else {
-        cut
-    }
+    if cut.is_empty() { "图片".to_string() } else { cut }
 }
 
 fn unique_note_name(root: &Path, title: &str, keep: Option<&Path>) -> String {
@@ -190,9 +184,7 @@ fn is_note_file(path: &Path) -> bool {
     };
     !name.starts_with('.')
         && path.is_file()
-        && path
-            .extension()
-            .is_some_and(|ext| ext.eq_ignore_ascii_case("md"))
+        && path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("md"))
 }
 
 fn note_title(path: &Path) -> String {
@@ -365,10 +357,7 @@ pub fn preview(body: &str) -> String {
         if line.is_empty() || line.starts_with("```") {
             continue;
         }
-        if line
-            .chars()
-            .all(|c| c == '-' || c == '*' || c == '_' || c == ' ')
-        {
+        if line.chars().all(|c| c == '-' || c == '*' || c == '_' || c == ' ') {
             continue;
         }
         line = line.trim_start_matches('#').trim_start();
@@ -487,9 +476,15 @@ pub fn delete(root: &Path, id: &str) -> Result<(), String> {
 }
 
 pub fn delete_selected(root: &Path, ids: &[String]) -> Result<usize, String> {
-    let paths = ids.iter().map(|id| resolve_note(root, id)).collect::<Result<Vec<_>, _>>()?;
+    let paths = ids
+        .iter()
+        .map(|id| resolve_note(root, id))
+        .collect::<Result<Vec<_>, _>>()?;
     crate::shell_ops::trash_quiet(&paths)?;
-    Ok(paths.iter().filter(|p| matches!(p.try_exists(), Ok(false))).count())
+    Ok(paths
+        .iter()
+        .filter(|p| matches!(p.try_exists(), Ok(false)))
+        .count())
 }
 
 /// 编辑器先取得引用，再通过正常保存队列写入，避免与未落盘的正文互相覆盖。
@@ -516,8 +511,7 @@ pub fn prepare_images(root: &Path, sources: &[PathBuf]) -> Result<(Vec<String>, 
             skipped += 1;
             continue;
         }
-        let bytes =
-            fs::read(source).map_err(|error| format!("读取 {} 失败：{error}", source.display()))?;
+        let bytes = fs::read(source).map_err(|error| format!("读取 {} 失败：{error}", source.display()))?;
         let hash = content_hash(&bytes);
         let stem = sanitize_file_stem(
             source
@@ -577,10 +571,7 @@ pub fn import_images(
                 .unwrap_or("图片便签");
             let name = unique_note_name(root, &sanitize_file_stem(title, 24), None);
             let path = root.join(&name);
-            let body: Vec<&str> = refs
-                .iter()
-                .map(String::as_str)
-                .collect();
+            let body: Vec<&str> = refs.iter().map(String::as_str).collect();
             let mut content = body.join("\n\n");
             content.push('\n');
             write_atomic(&path, content.as_bytes())?;
@@ -664,20 +655,18 @@ pub fn resolve_note(root: &Path, id: &str) -> Result<PathBuf, String> {
 
 /// 临时文件 + rename：写到一半断电也不会留下半条笔记。
 fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
-    let directory = path
-        .parent()
-        .ok_or_else(|| "路径不对".to_string())?;
+    let directory = path.parent().ok_or_else(|| "路径不对".to_string())?;
     let stamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|delta| delta.as_nanos())
         .unwrap_or(0);
     let temp = directory.join(format!(".write-{}-{stamp}.tmp", std::process::id()));
     {
-        let mut file =
-            File::create(&temp).map_err(|error| format!("写入失败：{error}"))?;
+        let mut file = File::create(&temp).map_err(|error| format!("写入失败：{error}"))?;
         file.write_all(bytes)
             .map_err(|error| format!("写入失败：{error}"))?;
-        file.sync_all().map_err(|error| format!("写入便签失败：{error}"))?;
+        file.sync_all()
+            .map_err(|error| format!("写入便签失败：{error}"))?;
     }
     fs::rename(&temp, path).map_err(|error| {
         let _ = fs::remove_file(&temp);
@@ -798,8 +787,7 @@ mod tests {
         let text = source.join("说明.txt");
         fs::write(&text, b"not an image").unwrap();
 
-        let outcome =
-            import_images(&root, None, &[one.clone(), text.clone()]).unwrap();
+        let outcome = import_images(&root, None, &[one.clone(), text.clone()]).unwrap();
         assert_eq!(outcome.imported, 1);
         assert_eq!(outcome.skipped, 1);
         assert_eq!(outcome.note.title, "截图 1");
@@ -837,15 +825,9 @@ mod tests {
         let first = create(&root, Some("早")).unwrap();
         let second = create(&root, Some("晚")).unwrap();
         let now = SystemTime::now();
-        let old = File::options()
-            .write(true)
-            .open(root.join(&first.id))
-            .unwrap();
+        let old = File::options().write(true).open(root.join(&first.id)).unwrap();
         old.set_modified(now - Duration::from_secs(120)).unwrap();
-        let newer = File::options()
-            .write(true)
-            .open(root.join(&second.id))
-            .unwrap();
+        let newer = File::options().write(true).open(root.join(&second.id)).unwrap();
         newer.set_modified(now).unwrap();
         let notes = list(&root).unwrap();
         assert_eq!(notes[0].id, second.id);
