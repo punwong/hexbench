@@ -1259,9 +1259,12 @@ mod tests {
     use super::*;
 
     fn temp_dir(tag: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("hexbench-test-{tag}-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("hexbench-test-{tag}-{}-{stamp}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
         dir
     }
 
@@ -1419,6 +1422,7 @@ mod tests {
         };
         desktop.clamp_opacity();
         assert_eq!(desktop.opacity, 100);
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

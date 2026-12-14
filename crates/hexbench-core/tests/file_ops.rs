@@ -48,9 +48,12 @@ fn serial() -> std::sync::MutexGuard<'static, ()> {
 // ---------------------------------------------------------------- 沙箱
 
 fn sandbox(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("hexbench-it-{}-{name}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).expect("建立沙箱目录");
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let dir = std::env::temp_dir().join(format!("hexbench-it-{}-{name}-{stamp}", std::process::id()));
+    fs::create_dir(&dir).expect("建立独立沙箱目录");
     // `%TEMP%` 常常是 `C:\Users\ADMINI~1\...` 这种 8.3 短路径；回收站里记的是
     // 长路径，不转成一致的写法，`restore_trashed` 会找不到。
     let long = fs::canonicalize(&dir).unwrap_or(dir);
@@ -162,7 +165,7 @@ fn move_into_carries_files_and_folders() {
     let _ = fs::remove_dir_all(&dir);
 }
 
-/// 目标里已经有同名文件时，`FOF_RENAMEONCOLLISION` 应自动编号，不能覆盖。
+/// 移动和复制非重名文件不应改动目标目录的既有文件。重名冲突需要交互式验证。
 #[test]
 fn move_and_copy_unique_names() {
     let _serial = serial();

@@ -457,6 +457,8 @@ fn clipboard_read_files() -> Option<(Vec<PathBuf>, Option<u32>)> {
 /// 剪贴板里是图片（截图工具、浏览器「复制图片」）而不是文件时，直接存成 PNG：
 /// 系统资源管理器不给这种粘贴落地，但截图之后最常做的就是「粘到某个文件夹里」。
 pub fn paste_into(dest: &Path) -> Result<usize, String> {
+    // Shell 冲突对话框可能停留几分钟，期间用户可以复制别的内容。
+    let sequence = unsafe { windows_sys::Win32::System::DataExchange::GetClipboardSequenceNumber() };
     let Some((paths, cut)) = clipboard_get_files() else {
         if let Some(saved) = save_clipboard_image(dest)? {
             log::info!("paste: image saved to {}", saved.display());
@@ -481,7 +483,7 @@ pub fn paste_into(dest: &Path) -> Result<usize, String> {
         log::info!("paste: moved {moved}");
         // 剪切完成后清空剪贴板，和资源管理器一致。
         if moved == paths.len() {
-            clipboard_clear();
+            clear_cut_if_unchanged(sequence);
         }
         Ok(moved)
     } else {
@@ -711,25 +713,27 @@ fn local_stamp() -> String {
     )
 }
 
+/// 持有剪贴板期间比对序号，不能清掉用户刚复制的新内容。
+fn clear_cut_if_unchanged(sequence: u32) {
+    use windows::Win32::System::DataExchange::{CloseClipboard, EmptyClipboard};
+    use windows_sys::Win32::System::DataExchange::GetClipboardSequenceNumber;
+    // SAFETY: 仅在成功打开后调用清空和关闭。序号不可用时保留剪贴板。
+    unsafe {
+        if sequence != 0 && open_clipboard_with_retry() {
+            if GetClipboardSequenceNumber() == sequence {
+                let _ = EmptyClipboard();
+            }
+            let _ = CloseClipboard();
+        }
+    }
+}
+
 /// 把之前删除（进回收站）的文件还原到原位置。
 ///
 /// Windows 的回收站是「每卷一个」：`<卷>:\$Recycle.Bin\<SID>\` 下成对放
 /// `$I<id>`（元数据，里面有原始完整路径）和 `$R<id>`（实际内容）。
 /// 这里按原始路径找到对应的一对，把 `$R` 搬回去、删掉 `$I`，
 /// 效果就等于在回收站里点「还原」。
-/// 清空剪贴板。剪切粘贴完成后调用，和资源管理器一致 —— 否则同一批文件
-/// 还能再粘一次，而源已经没了。
-pub fn clipboard_clear() {
-    use windows::Win32::System::DataExchange::{CloseClipboard, EmptyClipboard};
-    // SAFETY: 拿到所有权才清空；被别的程序占着就直接放弃。
-    unsafe {
-        if open_clipboard_with_retry() {
-            let _ = EmptyClipboard();
-            let _ = CloseClipboard();
-        }
-    }
-}
-
 pub fn restore_trashed(original: &std::path::Path) -> Result<(), String> {
     use std::path::Component;
 

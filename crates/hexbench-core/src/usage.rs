@@ -93,9 +93,12 @@ mod tests {
     use super::*;
 
     fn temp_file(tag: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("hexbench-usage-{tag}-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("hexbench-usage-{tag}-{}-{stamp}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
         dir.join("usage.json")
     }
 
