@@ -344,6 +344,7 @@ fn unpin_label(app: &AppHandle, label: &str) -> Option<String> {
             .iter()
             .position(|pin| pin.label == label)?;
         let pin = shared.config.notes.pinned.remove(index);
+        shared.pending_note_closes.remove(label);
         drop(shared);
         if let Err(error) = state.persist_current() {
             log::warn!("note: save pins after unpin failed: {error}");
@@ -373,55 +374,85 @@ fn note_rect(pin: &NotePin) -> (i32, i32, u32, u32) {
     (x, y, w, h)
 }
 
-fn rects_overlap(a: (i32, i32, u32, u32), b: (i32, i32, u32, u32)) -> bool {
-    let (ax, ay, aw, ah) = a;
-    let (bx, by, bw, bh) = b;
-    ax < bx + bw as i32 && bx < ax + aw as i32 && ay < by + bh as i32 && by < ay + ah as i32
+type Rect = (i32, i32, u32, u32);
+
+fn overlap_pixels((ax, ay, aw, ah): Rect, (bx, by, bw, bh): Rect) -> i64 {
+    let length = |a: i32, w: u32, b: i32, v: u32| {
+        let end = (i64::from(a) + i64::from(w)).min(i64::from(b) + i64::from(v));
+        (end - i64::from(a.max(b))).max(0)
+    };
+    length(ax, aw, bx, bw) * length(ay, ah, by, bh)
 }
 
-/// 新便签放哪儿：正常放在光标右下；如果会压住正开着的呼出面板，就挪到
-/// 面板旁边——用户刚点完钉子，还要继续用面板，不能被自己的便签挡住。
-fn pin_initial_rect(app: &AppHandle, w: u32, h: u32) -> (i32, i32, u32, u32) {
-    let (cursor_x, cursor_y) = hexbench_core::sys::cursor_pos().unwrap_or((240, 160));
-    let mut x = cursor_x + 40;
-    let mut y = cursor_y + 40;
-    let panel = app.get_webview_window("launcher").and_then(|window| {
-        if !window.is_visible().unwrap_or(false) {
-            return None;
-        }
-        let position = window.outer_position().ok()?;
-        let size = window.outer_size().ok()?;
-        Some((position.x, position.y, size.width, size.height))
-    });
-    if let Some((px, py, pw, ph)) = panel {
-        if rects_overlap((x, y, w, h), (px, py, pw, ph)) {
-            let fits = |fx: i32, fy: i32| {
-                hexbench_core::sys::work_area_at(fx, fy)
-                    .map(|(wx, wy, ww, wh)| {
-                        fx >= wx && fy >= wy && fx + w as i32 <= wx + ww && fy + h as i32 <= wy + wh
-                    })
-                    .unwrap_or(false)
-            };
-            let right = px + pw as i32 + 16;
-            let left = px - w as i32 - 16;
-            let below = py + ph as i32 + 16;
-            if fits(right, py) {
-                x = right;
-                y = py;
-            } else if fits(left, py) {
-                x = left;
-                y = py;
-            } else if fits(px, below) {
-                x = px;
-                y = below;
-            } else {
-                x = right;
-                y = below;
+/// 窗口查询在锁外完成，选位置时用最新的钉住列表，包含还在建窗的便签。
+struct PinPlacement {
+    cursor: (i32, i32),
+    work_area: Option<(i32, i32, i32, i32)>,
+    panel: Option<Rect>,
+}
+
+impl PinPlacement {
+    fn capture(app: &AppHandle) -> Self {
+        let cursor = hexbench_core::sys::cursor_pos().unwrap_or((240, 160));
+        let panel = app.get_webview_window("launcher").and_then(|window| {
+            if !panel_visible(&window)? {
+                return None;
             }
+            let position = window.outer_position().ok()?;
+            let size = window.outer_size().ok()?;
+            Some((position.x, position.y, size.width, size.height))
+        });
+        Self {
+            cursor,
+            work_area: hexbench_core::sys::work_area_at(cursor.0, cursor.1),
+            panel,
         }
     }
-    let (x, y) = hexbench_core::sys::clamp_to_work_area(x, y, w as i32, h as i32);
-    (x, y, w, h)
+
+    fn choose(&self, pins: &[NotePin]) -> (i32, i32) {
+        let (w, h) = (NOTE_DEFAULT_W as i32, NOTE_DEFAULT_H as i32);
+        let preferred = (self.cursor.0 + 40, self.cursor.1 + 40);
+        let Some((left, top, right, bottom)) = self.work_area else {
+            return preferred;
+        };
+        // work_area_at 返回的是工作区四条边。副屏可以有负坐标。
+        let xmax = (right - w).max(left);
+        let ymax = (bottom - h).max(top);
+        let mut choices = vec![preferred];
+        let mut around = |(x, y, width, height): Rect| {
+            choices.extend([
+                (x.saturating_add_unsigned(width).saturating_add(16), y),
+                (x.saturating_sub(w + 16), y),
+                (x, y.saturating_add_unsigned(height).saturating_add(16)),
+                (x, y.saturating_sub(h + 16)),
+            ]);
+        };
+        if let Some(panel) = self.panel {
+            around(panel);
+        }
+        for pin in pins {
+            around((pin.x, pin.y, pin.w, pin.h));
+        }
+        choices.extend([(left, top), (xmax, top), (left, ymax), (xmax, ymax)]);
+        // 空间不足时尽量露出原有标题栏，已钉住的窗口不移动。
+        for pin in pins {
+            choices.push((pin.x.saturating_add(40), pin.y.saturating_add(40)));
+        }
+        choices
+            .into_iter()
+            .map(|(x, y)| (x.clamp(left, xmax), y.clamp(top, ymax)))
+            .min_by_key(|&(x, y)| {
+                let rect = (x, y, NOTE_DEFAULT_W, NOTE_DEFAULT_H);
+                let panel = self.panel.map_or(0, |p| overlap_pixels(rect, p));
+                let same = pins.iter().any(|p| (p.x, p.y) == (x, y));
+                let covered: i64 = pins
+                    .iter()
+                    .map(|p| overlap_pixels(rect, (p.x, p.y, p.w, p.h)))
+                    .sum();
+                (panel, same, covered)
+            })
+            .unwrap_or(preferred)
+    }
 }
 
 /// Preserve the live editor draft. The renderer stages the images and serializes
@@ -552,6 +583,11 @@ fn build_note_window(app: &AppHandle, pin: &NotePin) -> Result<tauri::WebviewWin
         .visible(false)
         .build()
         .map_err(|error| format!("打开便签失败：{error}"))?;
+    // 恢复或创建窗口期间，面板可能已经取消了尚未注册的窗口。
+    if !note_pins(app).iter().any(|current| current.label == pin.label) {
+        let _ = window.destroy();
+        return Err("便签已取消钉住".into());
+    }
     // 配置里存的是物理像素，builder 的 inner_size 收的是逻辑尺寸：缩放不是
     // 100% 的机器上会差一截，这里按物理像素再摆一次（窗口还藏着，看不到跳）。
     let height = if pin.rolled { note_header_px(&window) } else { h };
@@ -666,19 +702,20 @@ fn pin_note(app: &AppHandle, id: String) -> Result<NotePin, String> {
     }
 
     // 查询窗口位置和创建 WebView 都可能等待主线程，不能在配置锁内做。
-    let (x, y, w, h) = pin_initial_rect(app, NOTE_DEFAULT_W, NOTE_DEFAULT_H);
+    let placement = PinPlacement::capture(app);
     let (_, saved) = state.update_settings(|current| {
         if current.notes.pinned.iter().any(|pin| pin.id == id) {
             return Err("这条便签正在钉住".to_string());
         }
+        let (x, y) = placement.choose(&current.notes.pinned);
         let mut next = current.clone();
         next.notes.pinned.push(NotePin {
             id,
             label: next_note_label(&current.notes.pinned),
             x,
             y,
-            w,
-            h,
+            w: NOTE_DEFAULT_W,
+            h: NOTE_DEFAULT_H,
             rolled: false,
         });
         Ok(next)
@@ -698,18 +735,54 @@ fn pin_note(app: &AppHandle, id: String) -> Result<NotePin, String> {
     Ok(pin)
 }
 
-/// Both Alt+F4 and the launcher must request the same single editor to flush.
-/// Carry the intended label in the payload as well as in the Tauri target.
+impl Shared {
+    fn queue_note_close(&mut self, label: &str) -> bool {
+        if !self.config.notes.pinned.iter().any(|pin| pin.label == label) {
+            return false;
+        }
+        self.pending_note_closes.insert(label.to_owned());
+        true
+    }
+
+    fn take_note_close(&mut self, label: &str) -> bool {
+        self.pending_note_closes.remove(label)
+    }
+}
+
+/// 窗口建好时 JS 可能还没开始执行。先保留请求，事件只负责唤醒已注册的监听者。
 pub(super) fn request_note_close(app: &AppHandle, label: &str) -> Result<(), String> {
     if !label.starts_with(NOTE_LABEL_PREFIX) {
         return Err("无效的便签窗口".into());
     }
+    let state = app.state::<AppState>();
+    {
+        let mut shared = state.shared.lock().unwrap_or_else(|e| e.into_inner());
+        if !shared.queue_note_close(label) {
+            return Ok(());
+        }
+    }
+    log::info!("note: close requested {label}");
     app.emit_to(
         label,
         "note-close-requested",
         serde_json::json!({ "label": label }),
     )
     .map_err(|e| e.to_string())
+}
+
+/// 监听注册完成和收到事件都来取一次。只允许调用窗口取走自己的请求。
+#[tauri::command]
+pub(super) fn note_take_close(window: tauri::WebviewWindow, state: State<'_, AppState>) -> bool {
+    let label = window.label();
+    let taken = state
+        .shared
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .take_note_close(label);
+    if taken {
+        log::info!("note: close claimed {label}");
+    }
+    taken
 }
 
 /// 面板上取消钉住。
@@ -740,6 +813,7 @@ pub(super) fn note_unpin(window: tauri::WebviewWindow, app: AppHandle, target: S
         return Err("取消钉住的窗口不匹配".into());
     }
     let id = unpin_label(&app, &label);
+    log::info!("note: unpinned {label}");
     let _ = app.emit("notes-changed", NotesChanged { id, source: None });
     window.destroy().map_err(|error| error.to_string())
 }
@@ -927,4 +1001,69 @@ pub(super) fn notes_copy_text(id: String, state: State<'_, AppState>) -> Result<
         return Err("这条便签没有可复制的文字".to_string());
     }
     hexbench_core::sys::set_clipboard_text(&text)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn pin(label: &str, (x, y): (i32, i32)) -> NotePin {
+        NotePin {
+            id: format!("{label}.md"),
+            label: label.to_string(),
+            x,
+            y,
+            w: NOTE_DEFAULT_W,
+            h: NOTE_DEFAULT_H,
+            rolled: false,
+        }
+    }
+
+    #[test]
+    fn early_close_is_claimed_once_by_its_own_window() {
+        let mut shared = Shared::new(Config::default());
+        shared.config.notes.pinned = vec![pin("note-1", (0, 0)), pin("note-2", (400, 0))];
+        assert!(shared.queue_note_close("note-1"));
+        assert!(shared.queue_note_close("note-1"));
+        assert!(!shared.take_note_close("note-2"));
+        assert!(shared.take_note_close("note-1"));
+        assert!(!shared.take_note_close("note-1"));
+        assert!(!shared.queue_note_close("note-3"));
+        assert!(shared.queue_note_close("note-2"));
+        assert!(shared.take_note_close("note-2"));
+    }
+
+    #[test]
+    fn consecutive_pins_avoid_each_other_and_launcher() {
+        let panel = (744, 231, 640, 680);
+        let placement = PinPlacement {
+            cursor: (850, 480),
+            work_area: Some((0, 0, 1920, 1040)),
+            panel: Some(panel),
+        };
+        let mut pins: Vec<NotePin> = Vec::new();
+        for n in 1..=4 {
+            let p = pin(&format!("note-{n}"), placement.choose(&pins));
+            let rect = (p.x, p.y, p.w, p.h);
+            assert_eq!(overlap_pixels(rect, panel), 0);
+            for other in &pins {
+                assert_eq!(overlap_pixels(rect, (other.x, other.y, other.w, other.h)), 0);
+            }
+            pins.push(p);
+        }
+    }
+
+    #[test]
+    fn tight_negative_work_area_keeps_titles_apart() {
+        let placement = PinPlacement {
+            cursor: (-410, -450),
+            work_area: Some((-460, -500, -20, -40)),
+            panel: None,
+        };
+        let first = placement.choose(&[]);
+        let next = placement.choose(&[pin("note-1", first)]);
+        assert_ne!(first, next);
+        assert!((-460..=-360).contains(&next.0));
+        assert!((-500..=-420).contains(&next.1));
+    }
 }

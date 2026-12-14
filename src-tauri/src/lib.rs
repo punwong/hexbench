@@ -147,6 +147,8 @@ struct Snapshot {
 
 struct Shared {
     config: Config,
+    // A WebView may still be starting when the user unpins its note.
+    pending_note_closes: std::collections::HashSet<String>,
     paused: bool,
     cursor: Option<(i32, i32)>,
     hit: Option<Hit>,
@@ -166,6 +168,7 @@ impl Shared {
     fn new(config: Config) -> Self {
         Self {
             config,
+            pending_note_closes: Default::default(),
             paused: false,
             cursor: None,
             hit: None,
@@ -1520,6 +1523,7 @@ pub fn run() {
             notes::open_url,
             notes::note_state,
             notes::note_ready,
+            notes::note_take_close,
             notes::note_unpin,
             notes::note_geometry,
             notes::note_roll,

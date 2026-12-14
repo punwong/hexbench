@@ -353,12 +353,25 @@ function NoteApp() {
 
   useEffect(() => {
     let active = true;
+    const takeClose = async () => {
+      if (!active) return;
+      try {
+        if (await invoke<boolean>("note_take_close")) await unpin(label);
+      } catch (problem) {
+        if (active) setProblemText(String(problem));
+      }
+    };
     const stop = getCurrentWindow().listen<{ label: string }>("note-close-requested", ({ payload }) => {
-      if (active && payload?.label === label) void unpin(payload.label);
+      if (payload?.label === label) void takeClose();
+    });
+    // Subscribe first, then collect any request made before this WebView was listening.
+    // The backend consumes it once even if the event arrives at the same time.
+    void stop.then(takeClose).catch((problem) => {
+      if (active) setProblemText(String(problem));
     });
     return () => {
       active = false;
-      void stop.then((dispose) => dispose());
+      void stop.then((dispose) => dispose()).catch(() => undefined);
     };
   }, [label, unpin]);
 
