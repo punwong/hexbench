@@ -58,7 +58,8 @@ import {
   fenceSetAppearance,
   fenceUpdate,
   launcherCategoryList,
-  notesClearAll,
+  deleteSelectedNotes,
+  noteNames,
   notesDefaultFolder,
   notesOpenFolder,
   siteTitle,
@@ -1610,7 +1611,8 @@ export function LauncherPage({
   };
 
   // ---- 收藏 ----
-  const [confirmClear, setConfirmClear] = useState(false);
+  const [selection, setSelection] = useState<{ folder: string; names: string[] } | null>(null);
+  const [chosen, setChosen] = useState<string[]>([]);
   const [clearing, setClearing] = useState(false);
   const [notesNote, setNotesNote] = useState<string | null>(null);
 
@@ -1637,11 +1639,12 @@ export function LauncherPage({
   };
 
   const clearNotes = async () => {
-    setConfirmClear(false);
+    if (!selection || !chosen.length) return;
+    setSelection(null);
     setClearing(true);
     try {
-      const count = await notesClearAll();
-      setNotesNote(count ? `已把 ${count} 条便签移到回收站` : "没有可清空的便签");
+      const count = await deleteSelectedNotes(selection.folder, chosen);
+      setNotesNote("已移除 " + count + " 条便签，保留了全部附件");
     } catch (error) {
       setNotesNote(String(error));
     } finally {
@@ -2040,25 +2043,42 @@ export function LauncherPage({
               onChange={(value) => update({ notes: { sendEnter: value } })}
             />
           </Row>
-          <Row label="清空全部便签" hint="便签和图片都会进回收站，之后还能从回收站找回">
+          <Row label="批量删除便签" hint="只移除你勾选的 Markdown 文件。图片和其他附件都会保留">
             <button
               type="button"
               className="btn"
-              disabled={clearing}
-              onClick={() => setConfirmClear(true)}
+              disabled={clearing || !notesPath}
+              onClick={() => {
+                setChosen([]);
+                setNotesNote(null);
+                void noteNames()
+                  .then((names) => setSelection({ folder: notesPath, names }))
+                  .catch((error) => setNotesNote(String(error)));
+              }}
             >
-              {clearing ? "清空中…" : "清空…"}
+              {clearing ? "处理中…" : "选择便签…"}
             </button>
           </Row>
           {notesNote && <div className="row-hint">{notesNote}</div>}
           <ConfirmDialog
-            open={confirmClear}
-            title="清空全部便签？"
-            confirmLabel="清空"
-            onCancel={() => setConfirmClear(false)}
-            onConfirm={() => void clearNotes()}
+            open={selection !== null}
+            title="选择要删除的文件"
+            confirmLabel={chosen.length ? "删除选中的 " + chosen.length + " 项" : "关闭"}
+            onCancel={() => setSelection(null)}
+            onConfirm={() => chosen.length ? void clearNotes() : setSelection(null)}
           >
-            便签和图片都会进回收站，之后还能从回收站找回。
+            <p style={{ overflowWrap: "anywhere" }}>{selection?.folder}</p>
+            可能包含其他软件创建的文件。请逐项核对，附件会保留。
+            <div style={{ maxHeight: "35vh", overflow: "auto", marginTop: 12 }}>
+              {!selection?.names.length && "目录中没有便签"}
+              {selection?.names.map((id) => (
+                <label key={id} style={{ display: "block", overflowWrap: "anywhere", padding: 4 }}>
+                  <input type="checkbox" checked={chosen.includes(id)}
+                    onChange={(event) => setChosen(event.target.checked
+                      ? [...chosen, id] : chosen.filter((name) => name !== id))} /> {id}
+                </label>
+              ))}
+            </div>
           </ConfirmDialog>
         </Card>
       ) : (

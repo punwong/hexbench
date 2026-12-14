@@ -5,7 +5,6 @@
 //! 图片用相对路径引用（`![名字](images/xxx.png)`），面板只认这一种写法——
 //! 别的写法原样留在正文里，不会被当成收藏的图片。
 
-use std::collections::HashSet;
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -252,6 +251,7 @@ fn valid_image_name(name: &str) -> bool {
         || name.starts_with('.')
         || name.contains('/')
         || name.contains('\\')
+        || name.contains(':')
         || name.contains("..")
     {
         return false;
@@ -442,9 +442,7 @@ pub fn read(root: &Path, id: &str) -> Result<NoteFile, String> {
     Ok(NoteFile {
         id: note_id(&path),
         title: note_title(&path),
-        body: fs::read_to_string(&path).unwrap_or_else(|_| {
-            String::from_utf8_lossy(&fs::read(&path).unwrap_or_default()).into_owned()
-        }),
+        body: fs::read_to_string(&path).map_err(|error| format!("读取 UTF-8 便签失败：{error}"))?,
         modified: modified_secs(&path),
     })
 }
@@ -483,47 +481,22 @@ pub fn save(root: &Path, id: &str, title: &str, body: &str) -> Result<NoteSummar
     summary_of(root, &old)
 }
 
-/// 删除一条笔记（进回收站），顺手回收没有任何笔记引用的图片。
+/// 目录可能与其他 Markdown 软件共享。删除范围必须由用户逐个指定，保留所有附件。
 pub fn delete(root: &Path, id: &str) -> Result<(), String> {
-    let path = resolve_note(root, id)?;
-    crate::shell_ops::trash_quiet(&[path])?;
-    gc_images(root);
-    Ok(())
+    delete_selected(root, &[id.to_owned()]).map(|_| ())
 }
 
-pub fn clear_all(root: &Path) -> Result<usize, String> {
-    ensure_root(root)?;
-    let mut victims: Vec<PathBuf> = Vec::new();
-    if let Ok(entries) = fs::read_dir(root) {
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if is_note_file(&path) {
-                victims.push(path);
-            }
-        }
-    }
-    if let Ok(entries) = fs::read_dir(root.join(IMAGES_DIR)) {
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.is_file() {
-                victims.push(path);
-            }
-        }
-    }
-    let count = victims.len();
-    crate::shell_ops::trash_quiet(&victims)?;
-    Ok(count)
+pub fn delete_selected(root: &Path, ids: &[String]) -> Result<usize, String> {
+    let paths = ids.iter().map(|id| resolve_note(root, id)).collect::<Result<Vec<_>, _>>()?;
+    crate::shell_ops::trash_quiet(&paths)?;
+    Ok(paths.iter().filter(|p| matches!(p.try_exists(), Ok(false))).count())
 }
 
-/// 把图片复制进 `images/`：`note_id` 有值就追加到那条笔记，否则新建一条。
-pub fn import_images(
-    root: &Path,
-    note_id: Option<&str>,
-    sources: &[PathBuf],
-) -> Result<ImportOutcome, String> {
+/// 编辑器先取得引用，再通过正常保存队列写入，避免与未落盘的正文互相覆盖。
+pub fn prepare_images(root: &Path, sources: &[PathBuf]) -> Result<(Vec<String>, usize), String> {
     ensure_root(root)?;
     let images = root.join(IMAGES_DIR);
-    let mut refs: Vec<(String, String)> = Vec::new(); // (引用整行, 图片名)
+    let mut refs: Vec<String> = Vec::new();
     let mut skipped = 0usize;
     for source in sources {
         let Some(ext) = source
@@ -558,20 +531,30 @@ pub fn import_images(
         if !target.is_file() {
             write_atomic(&target, &bytes)?;
         }
-        refs.push((format!("![{stem}](<images/{name}>)"), name));
+        refs.push(format!("![{stem}](<images/{name}>)"));
     }
     if refs.is_empty() {
         return Err("拖进来的不是图片".to_string());
     }
+    Ok((refs, skipped))
+}
+
+/// 把图片复制进 `images/`：`note_id` 有值就追加到那条笔记，否则新建一条。
+pub fn import_images(
+    root: &Path,
+    note_id: Option<&str>,
+    sources: &[PathBuf],
+) -> Result<ImportOutcome, String> {
+    let (refs, skipped) = prepare_images(root, sources)?;
     let imported = refs.len();
     let note = match note_id {
         Some(id) => {
             let path = resolve_note(root, id)?;
-            let body = read_capped(&path, u64::MAX)?;
+            let body = fs::read_to_string(&path).map_err(|error| format!("读取便签失败：{error}"))?;
             let additions: Vec<&str> = refs
                 .iter()
-                .filter(|(reference, _)| !body.contains(reference.as_str()))
-                .map(|(reference, _)| reference.as_str())
+                .filter(|reference| !body.contains(reference.as_str()))
+                .map(String::as_str)
                 .collect();
             if !additions.is_empty() {
                 let mut next = body.trim_end().to_string();
@@ -596,7 +579,7 @@ pub fn import_images(
             let path = root.join(&name);
             let body: Vec<&str> = refs
                 .iter()
-                .map(|(reference, _)| reference.as_str())
+                .map(String::as_str)
                 .collect();
             let mut content = body.join("\n\n");
             content.push('\n');
@@ -694,54 +677,12 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
             File::create(&temp).map_err(|error| format!("写入失败：{error}"))?;
         file.write_all(bytes)
             .map_err(|error| format!("写入失败：{error}"))?;
-        let _ = file.sync_all();
+        file.sync_all().map_err(|error| format!("写入便签失败：{error}"))?;
     }
     fs::rename(&temp, path).map_err(|error| {
         let _ = fs::remove_file(&temp);
         format!("保存失败：{error}")
     })
-}
-
-/// 删掉 `images/` 里已经没有任何笔记引用的图片。读不到的笔记按「还在用」处理，
-/// 宁可多留一张，也不能把别处还在引用的图删了。
-fn gc_images(root: &Path) {
-    let mut used: HashSet<String> = HashSet::new();
-    // 连目录都读不出来时不能当成「没有任何笔记引用图片」——那样会把
-    // images/ 整个清空。宁可这次不回收。
-    let Ok(entries) = fs::read_dir(root) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if !is_note_file(&path) {
-            continue;
-        }
-        // 这里必须读整篇：列表预览可以截断，但回收判断不能——长笔记后半段
-        // 引用的图片会被当成没人用，然后被搬进回收站。
-        match fs::read(&path) {
-            Ok(bytes) => {
-                used.extend(image_refs(&String::from_utf8_lossy(&bytes)));
-            }
-            Err(_) => return,
-        }
-    }
-    let Ok(entries) = fs::read_dir(root.join(IMAGES_DIR)) else {
-        return;
-    };
-    let unused: Vec<PathBuf> = entries
-        .flatten()
-        .map(|entry| entry.path())
-        .filter(|path| {
-            path.is_file()
-                && path
-                    .file_name()
-                    .and_then(|name| name.to_str())
-                    .is_some_and(|name| !name.starts_with('.') && !used.contains(name))
-        })
-        .collect();
-    if !unused.is_empty() {
-        let _ = crate::shell_ops::trash_quiet(&unused);
-    }
 }
 
 /// FNV-1a 64 位：只用来给图片内容起名 / 去重，不承担安全职责。
@@ -882,9 +823,10 @@ mod tests {
         assert!(appended.note.images[1].name.ends_with("截图 2.jpg"));
         assert_eq!(image_paths(&root, &outcome.note.id).unwrap().len(), 2);
 
-        // 删掉笔记，图片跟着进回收站或至少不再留在目录里。
+        // 删掉笔记，保留可能被其他程序引用的附件。
         delete(&root, &outcome.note.id).unwrap();
         assert!(!root.join(&outcome.note.id).exists());
+        assert_eq!(fs::read_dir(root.join(IMAGES_DIR)).unwrap().count(), 2);
         let _ = fs::remove_dir_all(&root);
         let _ = fs::remove_dir_all(&source);
     }
@@ -912,19 +854,22 @@ mod tests {
     }
 
     #[test]
-    fn clear_all_removes_notes_and_images() {
+    fn bulk_delete_only_removes_explicitly_selected_notes() {
         let root = temp_dir("clear");
         let source = temp_dir("clear-src");
         let image = source.join("a.png");
         fs::write(&image, png_bytes(7)).unwrap();
         let note = import_images(&root, None, &[image]).unwrap().note;
-        create(&root, Some("文字笔记")).unwrap();
-        let removed = clear_all(&root).unwrap();
-        assert_eq!(removed, 3, "一条 md + 一条带图 md + 一张图");
-        assert!(list(&root).unwrap().is_empty());
-        assert_eq!(fs::read_dir(root.join(IMAGES_DIR)).unwrap().count(), 0);
+        fs::write(root.join("existing.md"), "keep").unwrap();
+        let extra = root.join(IMAGES_DIR).join("external.txt");
+        fs::write(&extra, "keep").unwrap();
+        assert!(delete_selected(&root, &[note.id.clone(), "../other.md".into()]).is_err());
+        assert!(root.join(&note.id).exists());
+        assert_eq!(delete_selected(&root, &[note.id]).unwrap(), 1);
+        assert_eq!(fs::read_to_string(root.join("existing.md")).unwrap(), "keep");
+        assert!(extra.exists());
+        assert_eq!(fs::read_dir(root.join(IMAGES_DIR)).unwrap().count(), 2);
         let _ = fs::remove_dir_all(&root);
         let _ = fs::remove_dir_all(&source);
-        let _ = note;
     }
 }

@@ -424,10 +424,13 @@ export async function notesOpenFolder(): Promise<void> {
   await invoke("notes_open_folder");
 }
 
-/** 清空全部收藏（走回收站），返回清掉了多少条。 */
-export async function notesClearAll(): Promise<number> {
-  if (!isTauri) return 0;
-  return invoke<number>("notes_clear_all");
+export async function noteNames(): Promise<string[]> {
+  if (!isTauri) return [];
+  return (await invoke<{ id: string }[]>("notes_list")).map((note) => note.id);
+}
+
+export async function deleteSelectedNotes(folder: string, ids: string[]): Promise<number> {
+  return invoke<number>("notes_delete_selected", { folder, ids });
 }
 
 /// 保存「常用文件夹」的完整列表（增删、排序都走这里）。

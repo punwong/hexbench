@@ -1,3 +1,4 @@
+import { appendImages } from "./notes/attachments";
 import "./shell";
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -98,6 +99,8 @@ function NoteApp() {
   const titleRef = useRef("");
   const bodyRef = useRef("");
   const synced = useRef({ title: "", body: "" });
+  const pendingImages = useRef(0);
+  const [problemText, setProblemText] = useState("");
   const chain = useRef<Promise<void>>(Promise.resolve());
   const bodyInputRef = useRef<HTMLTextAreaElement>(null);
   const rolledRef = useRef(false);
@@ -127,6 +130,7 @@ function NoteApp() {
     async (initial: boolean) => {
       try {
         const file = await invoke<NoteFile>("note_state");
+        if (!initial && (bodyRef.current !== synced.current.body || titleRef.current !== synced.current.title)) return;
         apply(file, initial);
         setError("");
       } catch (problem) {
@@ -175,6 +179,7 @@ function NoteApp() {
       try {
         const saved = await invoke<NoteSummary>("notes_save", {
           id: currentId,
+          expectedBody: synced.current.body,
           title: snapshot.title.trim() || "未命名便签",
           body: snapshot.body,
           // 带上自己的标签：这条广播会传回来，页面据此忽略自己的回声，
@@ -186,9 +191,10 @@ function NoteApp() {
           setId(saved.id);
         }
         synced.current = snapshot;
+        setProblemText("");
         setStatus("saved");
       } catch (problem) {
-        console.error("note: save failed", problem);
+        setProblemText(String(problem));
         setStatus("error");
       }
     };
@@ -225,17 +231,22 @@ function NoteApp() {
 
   // 拖进来的图片：追加到这条便签（和呼出面板里拖图进便签是同一条路）。
   useEffect(() => {
-    const id = label.replace(/^note-/, "");
-    const stop = listen<{ id: string; paths: string[] }>("note-dropped", (event) => {
-      if (event.payload.id !== id || !event.payload.paths.length) return;
-      void invoke("notes_import_images", { noteId: id, paths: event.payload.paths })
-        .then(() => load(true))
-        .catch(() => undefined);
+    const stop = listen<{ paths: string[] }>("note-dropped", (event) => {
+      if (!event.payload.paths.length || !idRef.current) return;
+      pendingImages.current++;
+      void appendImages(event.payload.paths, () => bodyRef.current)
+        .then((next) => {
+          bodyRef.current = next;
+          history.set(next);
+          void save();
+        })
+        .catch((problem) => setProblemText(String(problem)))
+        .finally(() => { pendingImages.current--; });
     });
     return () => {
       void stop.then((unlisten) => unlisten());
     };
-  }, [label, load]);
+  }, [history.set, save]);
 
   // 移动 / 改大小：防抖记下几何，下次启动原样摆回来。
   useEffect(() => {
@@ -331,11 +342,21 @@ function NoteApp() {
     });
   };
 
-  const unpin = () => {
-    void invoke("note_unpin").catch((problem) => {
-      console.error("note: unpin failed", problem);
-    });
-  };
+  const unpin = useCallback(async () => {
+    if (pendingImages.current) {
+      setProblemText("图片仍在导入，请稍后再关闭");
+      return;
+    }
+    await save();
+    if (pendingImages.current) return;
+    if (bodyRef.current !== synced.current.body || titleRef.current !== synced.current.title) return;
+    await invoke("note_unpin").catch((problem) => setProblemText(String(problem)));
+  }, [save]);
+
+  useEffect(() => {
+    const stop = listen("note-close-requested", () => { void unpin(); });
+    return () => { void stop.then((dispose) => dispose()); };
+  }, [unpin]);
 
   if (error) {
     return (
@@ -443,6 +464,14 @@ function NoteApp() {
         </button>
       </header>
 
+      {problemText && <div role="alert" style={{ padding: 6, fontSize: 12 }}>
+        {problemText}
+        {status === "error" && <button type="button" onClick={() => {
+          if (window.confirm("放弃未保存的修改并重新读取磁盘内容？")) {
+            void load(true).then(() => setProblemText(""));
+          }
+        }}>重新读取</button>}
+      </div>}
       {rolled ? null : mode === "edit" ? (
         <div className="editor">
           <input

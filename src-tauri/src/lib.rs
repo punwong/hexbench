@@ -3825,12 +3825,16 @@ fn notes_read(
     hexbench_core::notes::read(&root, &id)
 }
 
+// 一个目录可同时由面板和多个钉住的窗口编辑，检查版本和落盘必须在同一临界区。
+static NOTE_WRITES: Mutex<()> = Mutex::new(());
+
 #[tauri::command(async)]
 fn notes_create(
     title: Option<String>,
     state: State<'_, AppState>,
     app: AppHandle,
 ) -> Result<hexbench_core::notes::NoteSummary, String> {
+    let _guard = NOTE_WRITES.lock().unwrap_or_else(|e| e.into_inner());
     let root = notes_root(&state)?;
     let note = hexbench_core::notes::create(&root, title.as_deref())?;
     let _ = app.emit(
@@ -3848,11 +3852,16 @@ fn notes_save(
     id: String,
     title: String,
     body: String,
+    expected_body: String,
     source: Option<String>,
     state: State<'_, AppState>,
     app: AppHandle,
 ) -> Result<hexbench_core::notes::NoteSummary, String> {
+    let _guard = NOTE_WRITES.lock().unwrap_or_else(|e| e.into_inner());
     let root = notes_root(&state)?;
+    if hexbench_core::notes::read(&root, &id)?.body != expected_body {
+        return Err("便签已在别处修改。请复制当前草稿后重新打开，避免覆盖另一份内容".into());
+    }
     let note = hexbench_core::notes::save(&root, &id, &title, &body)?;
     // 标题变了文件会改名：钉住的便签要跟着改 id，否则下一次自动保存
     // 会写到旧文件名上（文件已经不在，保存失败）。
@@ -3871,10 +3880,12 @@ fn notes_save(
 
 #[tauri::command(async)]
 fn notes_delete(id: String, state: State<'_, AppState>, app: AppHandle) -> Result<(), String> {
+    let _guard = NOTE_WRITES.lock().unwrap_or_else(|e| e.into_inner());
     let root = notes_root(&state)?;
+    if note_pins(&app).iter().any(|pin| pin.id == id) {
+        return Err("请先关闭桌面上这条便签，保存草稿后再删除".into());
+    }
     hexbench_core::notes::delete(&root, &id)?;
-    // 钉着的时候删掉：窗口跟着关，别在桌面上留一张读不到文件的便签。
-    let _ = unpin_id(&app, &id);
     let _ = app.emit(
         "notes-changed",
         NotesChanged {
@@ -3886,12 +3897,21 @@ fn notes_delete(id: String, state: State<'_, AppState>, app: AppHandle) -> Resul
 }
 
 #[tauri::command(async)]
+fn notes_prepare_images(paths: Vec<String>, state: State<'_, AppState>) -> Result<Vec<String>, String> {
+    let _guard = NOTE_WRITES.lock().unwrap_or_else(|e| e.into_inner());
+    let root = notes_root(&state)?;
+    let sources: Vec<_> = paths.into_iter().map(PathBuf::from).collect();
+    hexbench_core::notes::prepare_images(&root, &sources).map(|(refs, _)| refs)
+}
+
+#[tauri::command(async)]
 fn notes_import_images(
     note_id: Option<String>,
     paths: Vec<String>,
     state: State<'_, AppState>,
     app: AppHandle,
 ) -> Result<hexbench_core::notes::ImportOutcome, String> {
+    let _guard = NOTE_WRITES.lock().unwrap_or_else(|e| e.into_inner());
     let root = notes_root(&state)?;
     let sources: Vec<PathBuf> = paths.iter().map(PathBuf::from).collect();
     let outcome =
@@ -3966,10 +3986,16 @@ fn notes_open_folder(state: State<'_, AppState>) -> Result<(), String> {
 }
 
 #[tauri::command(async)]
-fn notes_clear_all(state: State<'_, AppState>, app: AppHandle) -> Result<usize, String> {
+fn notes_delete_selected(folder: String, ids: Vec<String>, state: State<'_, AppState>, app: AppHandle) -> Result<usize, String> {
+    let _guard = NOTE_WRITES.lock().unwrap_or_else(|e| e.into_inner());
     let root = notes_root(&state)?;
-    let count = hexbench_core::notes::clear_all(&root)?;
-    let _ = unpin_all(&app);
+    if root != PathBuf::from(folder) {
+        return Err("便签目录已变化，请重新选择".into());
+    }
+    if note_pins(&app).iter().any(|pin| ids.contains(&pin.id)) {
+        return Err("请选择未钉住的便签，或先关闭对应桌面窗口".into());
+    }
+    let count = hexbench_core::notes::delete_selected(&root, &ids)?;
     let _ = app.emit(
         "notes-changed",
         NotesChanged {
@@ -4080,44 +4106,6 @@ fn unpin_label(app: &AppHandle, label: &str) -> Option<String> {
         pin
     };
     Some(removed.id)
-}
-
-/// 取消某条笔记的所有钉住，并把窗口关掉（删除 / 面板上点取消时用）。
-fn unpin_id(app: &AppHandle, id: &str) -> Result<(), String> {
-    let labels: Vec<String> = note_pins(app)
-        .into_iter()
-        .filter(|pin| pin.id == id)
-        .map(|pin| pin.label)
-        .collect();
-    if labels.is_empty() {
-        return Ok(());
-    }
-    let pins: Vec<NotePin> = note_pins(app)
-        .into_iter()
-        .filter(|pin| pin.id != id)
-        .collect();
-    write_note_pins(app, pins)?;
-    for label in labels {
-        if let Some(window) = app.get_webview_window(&label) {
-            let _ = window.close();
-        }
-    }
-    Ok(())
-}
-
-/// 全部取消（清空收藏时用）。
-fn unpin_all(app: &AppHandle) -> Result<(), String> {
-    let pins = note_pins(app);
-    if pins.is_empty() {
-        return Ok(());
-    }
-    write_note_pins(app, Vec::new())?;
-    for pin in pins {
-        if let Some(window) = app.get_webview_window(&pin.label) {
-            let _ = window.close();
-        }
-    }
-    Ok(())
 }
 
 /// 找一个没被占用的窗口标签：配置里的、以及还没关干净的窗口都算占用。
@@ -4366,14 +4354,14 @@ async fn notes_pin(id: String, app: AppHandle) -> Result<NotePin, String> {
 /// 面板上取消钉住。
 #[tauri::command(async)]
 fn notes_unpin(id: String, app: AppHandle) -> Result<(), String> {
-    unpin_id(&app, &id)?;
-    let _ = app.emit(
-        "notes-changed",
-        NotesChanged {
-            id: Some(id),
-            source: None,
-        },
-    );
+    for pin in note_pins(&app).into_iter().filter(|pin| pin.id == id) {
+        if let Some(window) = app.get_webview_window(&pin.label) {
+            window.emit("note-close-requested", ()).map_err(|e| e.to_string())?;
+        } else {
+            unpin_label(&app, &pin.label);
+            let _ = app.emit("notes-changed", NotesChanged { id: Some(id.clone()), source: None });
+        }
+    }
     Ok(())
 }
 
@@ -4389,8 +4377,7 @@ fn note_unpin(window: tauri::WebviewWindow, app: AppHandle) -> Result<(), String
             source: None,
         },
     );
-    let _ = window.close();
-    Ok(())
+    window.destroy().map_err(|error| error.to_string())
 }
 
 /// 移动 / 改大小后记下几何（页面那边做了防抖）。
@@ -9315,11 +9302,12 @@ pub fn run() {
             notes_save,
             notes_delete,
             notes_import_images,
+            notes_prepare_images,
             notes_copy_images,
             notes_folder,
             notes_default_folder,
             notes_open_folder,
-            notes_clear_all,
+            notes_delete_selected,
             notes_send,
             notes_copy_text,
             notes_pin,
@@ -9729,9 +9717,8 @@ pub fn run() {
                 if QUITTING.load(Ordering::SeqCst) {
                     return;
                 }
-                let app = window.app_handle().clone();
-                let id = unpin_label(&app, window.label());
-                let _ = app.emit("notes-changed", NotesChanged { id, source: None });
+                api.prevent_close();
+                let _ = window.emit("note-close-requested", ());
                 return;
             }
             // Other windows (launcher, overlay, fences) keep the cheap hide/show toggle.

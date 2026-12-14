@@ -1,3 +1,4 @@
+import { appendImages } from "./notes/attachments";
 import "./shell";
 
 import React, {
@@ -374,6 +375,7 @@ function Launcher() {
   // 正在保存到哪个 id。新建笔记第一次保存后才落盘，后续排队的保存都接着它写。
   const noteSaveIdRef = useRef<string | null>(null);
   const noteSavedRef = useRef({ title: "", body: "" });
+  const pendingImages = useRef(0);
   const noteSaveChain = useRef<Promise<void>>(Promise.resolve());
   const [noteSave, setNoteSave] = useState<"saved" | "saving" | "error">("saved");
   // 发送中的笔记 id：按钮上转圈，避免连点发两遍。
@@ -1375,26 +1377,22 @@ function Launcher() {
       if (scope.kind !== "notes") return false;
       // 编辑器开着时一律追加到正在编辑的这条；新建还没保存的笔记就先把它
       // 建出来，免得图片落到一条另外新建的空笔记上。
-      let target: Promise<string | null>;
       if (draft) {
-        target = draft.id
-          ? Promise.resolve(draft.id)
-          : invoke<NoteSummary>("notes_create", {
-              title: draft.title.trim() || "未命名便签",
-            }).then((created) => {
-              setDraft((current) =>
-                current && current.id === null ? { ...current, id: created.id } : current,
-              );
-              return created.id;
-            });
-      } else {
-        const card = document
-          .elementFromPoint(x, y)
-          ?.closest<HTMLElement>("[data-note-id]");
-        target = Promise.resolve(card?.dataset.noteId || null);
+        const generation = draftGeneration.current;
+        pendingImages.current++;
+        void appendImages(paths, () => noteBodyRef.current)
+          .then((next) => {
+            if (generation !== draftGeneration.current) return;
+            noteBodyRef.current = next;
+            noteBody.set(next);
+          })
+          .catch((error) => showToastRef.current(String(error)))
+          .finally(() => { pendingImages.current--; });
+        return true;
       }
-      void target
-        .then((noteId) => invoke<ImportOutcome>("notes_import_images", { noteId, paths }))
+      const card = document.elementFromPoint(x, y)?.closest<HTMLElement>("[data-note-id]");
+      const noteId = card?.dataset.noteId || null;
+      void invoke<ImportOutcome>("notes_import_images", { noteId, paths })
         .then((outcome) => {
           setNotes((previous) => [
             outcome.note,
@@ -1413,7 +1411,7 @@ function Launcher() {
         .catch((error) => showToastRef.current(String(error)));
       return true;
     };
-  }, [scope, draft]);
+  }, [scope, draft, noteBody.set]);
 
   const openNotes = useCallback(() => go({ scope: { kind: "notes" }, path: "" }), [go]);
 
@@ -1469,13 +1467,6 @@ function Launcher() {
       return Promise.resolve();
     }
     const title = typed.trim() || "未命名便签";
-    if (
-      noteSaveIdRef.current &&
-      title === noteSavedRef.current.title &&
-      body === noteSavedRef.current.body
-    ) {
-      return Promise.resolve();
-    }
     setNoteSave("saving");
     // 入队时记下这是哪一份草稿：排队期间的保存可能已经换人了。
     const generation = draftGeneration.current;
@@ -1483,6 +1474,10 @@ function Launcher() {
       if (draftGeneration.current !== generation) {
         // 已经切到别的草稿 / 关掉了编辑器：这条内容属于上一份，丢掉，
         // 否则会拿新草稿的 id 写旧正文（数据损坏）。
+        return;
+      }
+      if (noteSaveIdRef.current && title === noteSavedRef.current.title && body === noteSavedRef.current.body) {
+        setNoteSave("saved");
         return;
       }
       try {
@@ -1496,6 +1491,7 @@ function Launcher() {
         const previousId = id;
         const saved = await invoke<NoteSummary>("notes_save", {
           id: previousId,
+          expectedBody: noteSavedRef.current.body,
           title,
           body,
         });
@@ -1531,10 +1527,21 @@ function Launcher() {
     return noteSaveChain.current;
   }, []);
 
-  /** 关编辑器：先把最后这一下改动排进保存队列，再收起遮罩。 */
-  const closeDraft = useCallback(() => {
-    if (draftRef.current) void persistDraft();
-    // 关掉编辑器也算换了一份草稿：排队里的保存不该再写进下一条笔记。
+  // 最后一次写入成功后才释放草稿。排队期间继续编辑，或磁盘冲突时保留编辑器。
+  const closeDraft = useCallback(async () => {
+    const generation = draftGeneration.current;
+    if (pendingImages.current) {
+      showToastRef.current("图片仍在导入，请稍后再关闭");
+      return;
+    }
+    await persistDraft();
+    const current = draftRef.current;
+    if (!current || generation !== draftGeneration.current || pendingImages.current) return;
+    const title = current.title.trim() || "未命名便签";
+    const empty = !noteSaveIdRef.current && !current.title.trim() && !noteBodyRef.current;
+    if (!empty && (title !== noteSavedRef.current.title || noteBodyRef.current !== noteSavedRef.current.body)) {
+      return;
+    }
     draftGeneration.current += 1;
     setDraft(null);
   }, [persistDraft]);
@@ -1555,13 +1562,6 @@ function Launcher() {
       const pinned = root.notesPinned.includes(note.id);
       if (pinned) {
         void invoke("notes_unpin", { id: note.id })
-          .then(() => {
-            setRoot((current) => ({
-              ...current,
-              notesPinned: current.notesPinned.filter((entry) => entry !== note.id),
-            }));
-            showToast("已取消钉住");
-          })
           .catch((error) => showToast(String(error)));
         return;
       }
@@ -3126,7 +3126,14 @@ function Launcher() {
                   spellCheck={false}
                   onChange={(event) => setDraft({ ...draft, title: event.target.value })}
                 />
-                {/* 没有保存按钮：写下去就存，这里只说现在是不是写完了。 */}
+                {noteSave === "error" && (
+                  <button type="button" className="btn" onClick={() => {
+                    noteSaveIdRef.current = null;
+                    noteSavedRef.current = { title: "", body: "" };
+                    setDraft({ ...draft, id: null });
+                    void persistDraft();
+                  }}>另存副本</button>
+                )}
                 <span
                   className={`note-save-state${noteSave === "error" ? " error" : ""}`}
                 >
