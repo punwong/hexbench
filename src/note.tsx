@@ -152,9 +152,6 @@ function NoteApp() {
         rolledRef.current = isRolled;
         setRolled(isRolled);
         setReady(true);
-        requestAnimationFrame(() => {
-          void invoke("note_ready").catch(() => undefined);
-        });
       })
       .catch((problem) => {
         if (alive) setError(String(problem));
@@ -232,22 +229,32 @@ function NoteApp() {
 
   // 拖进来的图片：追加到这条便签（和呼出面板里拖图进便签是同一条路）。
   useEffect(() => {
-    const stop = listen<{ paths: string[] }>("note-dropped", (event) => {
-      if (!event.payload.paths.length || !idRef.current) return;
+    if (!ready) return;
+    let active = true;
+    const stop = listen<{ label: string; paths: string[] }>("note-dropped", (event) => {
+      if (!active || event.payload.label !== label || !event.payload.paths.length || !idRef.current) return;
       pendingImages.current++;
       void appendImages(event.payload.paths, () => bodyRef.current)
-        .then((next) => {
+        .then(async (next) => {
+          if (!active) return;
           bodyRef.current = next;
           history.set(next);
-          void save();
+          await save();
         })
         .catch((problem) => setProblemText(String(problem)))
         .finally(() => { pendingImages.current--; });
     });
+    // Do not expose the window before it can accept a drop.
+    void stop.then(() => {
+      if (active) return invoke("note_ready");
+    }).catch((problem) => {
+      if (active) setProblemText(String(problem));
+    });
     return () => {
-      void stop.then((unlisten) => unlisten());
+      active = false;
+      void stop.then((unlisten) => unlisten()).catch(() => undefined);
     };
-  }, [history.set, save]);
+  }, [ready, label, history.set, save]);
 
   // 移动 / 改大小：防抖记下几何，下次启动原样摆回来。
   useEffect(() => {

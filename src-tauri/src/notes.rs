@@ -146,7 +146,9 @@ pub(super) fn notes_prepare_images(
     let _guard = NOTE_WRITES.lock().unwrap_or_else(|e| e.into_inner());
     let root = notes_root(&state)?;
     let sources: Vec<_> = paths.into_iter().map(PathBuf::from).collect();
-    hexbench_core::notes::prepare_images(&root, &sources).map(|(refs, _)| refs)
+    let (refs, skipped) = hexbench_core::notes::prepare_images(&root, &sources)?;
+    log::info!("notes: prepared {} image(s), skipped {skipped}", refs.len());
+    Ok(refs)
 }
 
 #[tauri::command(async)]
@@ -435,11 +437,120 @@ fn pin_initial_rect(app: &AppHandle, w: u32, h: u32) -> (i32, i32, u32, u32) {
     (x, y, w, h)
 }
 
+/// Preserve the live editor draft. The renderer stages the images and serializes
+/// its normal save rather than appending directly to a file from the OLE thread.
+pub(super) fn deliver_drop(app: &AppHandle, label: &str, paths: &[PathBuf]) -> bool {
+    if paths.is_empty() || !label.starts_with(NOTE_LABEL_PREFIX) {
+        return false;
+    }
+    // A drag may have crossed the launcher on the way to this note.
+    DRAG_CANCELLED.store(true, Ordering::SeqCst);
+    let paths: Vec<_> = paths.iter().map(|path| path.to_string_lossy()).collect();
+    match app.emit_to(
+        label,
+        "note-dropped",
+        serde_json::json!({ "label": label, "paths": paths }),
+    ) {
+        Ok(()) => {
+            log::info!("note-dropped: {label} received {} item(s)", paths.len());
+            true
+        }
+        Err(error) => {
+            log::warn!("note-dropped: {label} dispatch failed: {error}");
+            false
+        }
+    }
+}
+
+/// During OLE drag-and-drop use the non-blocking Z-order query. A note on top
+/// of the launcher owns the drop even when both client rectangles contain it.
+pub(super) fn note_at(app: &AppHandle, x: i32, y: i32) -> Option<String> {
+    let top = hexbench_core::sys::top_window_at(x, y)? as isize;
+    app.webview_windows().into_iter().find_map(|(label, window)| {
+        (label.starts_with(NOTE_LABEL_PREFIX) && window.hwnd().is_ok_and(|h| h.0 as isize == top))
+            .then_some(label)
+    })
+}
+
+fn attach_note_drop(window: &tauri::WebviewWindow, raw: isize) {
+    use hexbench_core::drop_target::{self, DropEvent};
+    let alive = Arc::new(AtomicBool::new(true));
+    let life = alive.clone();
+    window.on_window_event(move |event| {
+        if matches!(event, WindowEvent::Destroyed) {
+            life.store(false, Ordering::Release);
+            drop_target::detach(raw);
+        }
+    });
+    let label = window.label().to_string();
+    let app = window.app_handle().clone();
+    let life = alive.clone();
+    let owner = label.clone();
+    // Pinned windows are built on workers, but OLE needs the UI message pump.
+    if let Err(error) = window.run_on_main_thread(move || {
+        if !life.load(Ordering::Acquire) {
+            return;
+        }
+        let target = owner.clone();
+        let result = drop_target::attach(
+            raw,
+            Box::new(move |event| {
+                match event {
+                    DropEvent::Enter { paths, .. } => {
+                        log::info!("note: drag entered {target} with {} item(s)", paths.len());
+                    }
+                    DropEvent::Drop { paths, .. } => {
+                        if !deliver_drop(&app, &target, &paths) {
+                            return Some(0);
+                        }
+                    }
+                    DropEvent::Over { .. } | DropEvent::Leave => {}
+                }
+                Some(1) // DROPEFFECT_COPY, even if Shift is held. Never move the source.
+            }),
+        );
+        match result {
+            Ok(()) => log::info!("note: drop target registered {owner}"),
+            Err(error) => log::warn!("note: registration failed {owner}: {error}"),
+        }
+    }) {
+        log::warn!("note: cannot schedule drop registration: {error}");
+    }
+
+    // WebView2's child HWNDs can appear after the top-level window.
+    let handle = window.app_handle().clone();
+    thread::spawn(move || {
+        for delay in [250, 750, 1500] {
+            thread::sleep(Duration::from_millis(delay));
+            if !alive.load(Ordering::Acquire) {
+                break;
+            }
+            let life = alive.clone();
+            let owner = label.clone();
+            if handle
+                .run_on_main_thread(move || {
+                    if !life.load(Ordering::Acquire) {
+                        return;
+                    }
+                    if let Err(error) = drop_target::attach_more(raw) {
+                        log::warn!("note: drop target re-scan failed {owner}: {error}");
+                    }
+                })
+                .is_err()
+            {
+                break;
+            }
+        }
+    });
+}
+
 /// 建一个便签窗口（先藏着，页面画好了自己叫 `note_ready` 显示）。
 fn build_note_window(app: &AppHandle, pin: &NotePin) -> Result<tauri::WebviewWindow, String> {
     let (x, y, w, h) = note_rect(pin);
     let window = WebviewWindowBuilder::new(app, &pin.label, WebviewUrl::App("note.html".into()))
         .title("HexBench 便签")
+        // One OLE owner for the window and its WebView2 children.
+        .disable_drag_drop_handler()
         .additional_browser_args(WEBVIEW_ARGS)
         .inner_size(w as f64, h as f64)
         .min_inner_size(NOTE_MIN_W, NOTE_MIN_H)
@@ -464,6 +575,7 @@ fn build_note_window(app: &AppHandle, pin: &NotePin) -> Result<tauri::WebviewWin
     let _ = window.set_size(PhysicalSize::new(w, height));
     if let Ok(hwnd) = window.hwnd() {
         hexbench_core::sys::round_window_corners(hwnd.0 as isize);
+        attach_note_drop(&window, hwnd.0 as isize);
     }
     // 页面万一没跑起来（打包漏文件之类），两秒后也要让窗口露出来，
     // 否则用户只看到「点了钉子，什么都没发生」。
@@ -592,8 +704,7 @@ pub(super) async fn notes_pin(id: String, app: AppHandle) -> Result<NotePin, Str
 pub(super) fn notes_unpin(id: String, app: AppHandle) -> Result<(), String> {
     for pin in note_pins(&app).into_iter().filter(|pin| pin.id == id) {
         if let Some(window) = app.get_webview_window(&pin.label) {
-            window
-                .emit("note-close-requested", ())
+            app.emit_to(window.label(), "note-close-requested", ())
                 .map_err(|e| e.to_string())?;
         } else {
             unpin_label(&app, &pin.label);

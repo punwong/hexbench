@@ -4,6 +4,58 @@ use super::*;
 /// 免得恰好在回收那一刻打开的窗口被销毁掉。
 pub(super) static MAIN_SHOW_GEN: AtomicU64 = AtomicU64::new(0);
 
+// Only the current opening may show a hidden window. A delayed dev response,
+// hot reload or watchdog from an older window must not undo an explicit close.
+static PENDING_SHOW: AtomicU64 = AtomicU64::new(0);
+
+pub(super) fn cancel_pending_show() {
+    PENDING_SHOW.store(0, Ordering::SeqCst);
+}
+
+/// A plain cargo build requests all WebViews from Vite. Wait before opening
+/// any windows, including the launcher and restored notes. Bundled apps skip it.
+pub(super) fn wait_for_dev_server(url: Option<&tauri::Url>) {
+    use std::net::{IpAddr, SocketAddr, TcpStream};
+    if !tauri::is_dev() || std::env::args().any(|arg| arg == "--quit") {
+        return;
+    }
+    let Some(url) = url else { return };
+    let Some(ip) = url
+        .host_str()
+        .and_then(|host| host.parse::<IpAddr>().ok())
+        .filter(IpAddr::is_loopback)
+    else {
+        return;
+    };
+    let Some(port) = url.port_or_known_default() else {
+        return;
+    };
+    let address = SocketAddr::new(ip, port);
+    let started = Instant::now();
+    while started.elapsed() < Duration::from_secs(12) {
+        if TcpStream::connect_timeout(&address, Duration::from_millis(180)).is_ok() {
+            eprintln!(
+                "main: dev server listening after {}ms",
+                started.elapsed().as_millis()
+            );
+            return;
+        }
+        thread::sleep(Duration::from_millis(120));
+    }
+    eprintln!("main: dev server not ready at {address}, continuing with bounded navigation retries");
+}
+
+/// The settings component calls take_pending_page in its mount effect. A browser
+/// error document also sends PageLoad::Finished, but cannot send that IPC call.
+pub(super) fn frontend_mounted(window: &tauri::WebviewWindow) {
+    if tauri::is_dev() && window.label() == "main" {
+        let generation = PENDING_SHOW.load(Ordering::SeqCst);
+        if generation != 0 {
+            schedule_main_show(window, generation, "React mounted");
+        }
+    }
+}
+
 /// 「显示 / 创建主窗口」和「关窗后延迟回收」共用的锁。
 ///
 /// 关窗 5 秒后有个线程会销毁拿着「藏起来」状态的窗口。用户恰好在回收那一刻
@@ -57,13 +109,54 @@ fn show_main_window_ready(window: &tauri::WebviewWindow, reason: &str) {
 ///
 /// 恢复窗口状态、`show()` 都在主线程做：窗口状态插件自己也是在主线程上恢复的，
 /// 跨线程同时调会互相等。延时是留给 React 提交第一帧的。
-fn schedule_main_show(window: &tauri::WebviewWindow, delay: Duration, reason: &'static str) {
+fn schedule_main_show(window: &tauri::WebviewWindow, generation: u64, reason: &'static str) {
     let window = window.clone();
     thread::spawn(move || {
-        thread::sleep(delay);
+        thread::sleep(Duration::from_millis(40));
         let handle = window.app_handle().clone();
-        let target = window.clone();
-        let _ = handle.run_on_main_thread(move || show_main_window_ready(&target, reason));
+        let _ = handle.run_on_main_thread(move || {
+            if PENDING_SHOW
+                .compare_exchange(generation, 0, Ordering::SeqCst, Ordering::SeqCst)
+                .is_ok()
+            {
+                show_main_window_ready(&window, reason);
+            }
+        });
+    });
+}
+
+fn watch_settings_load(window: tauri::WebviewWindow, generation: u64) {
+    let dev_url = if tauri::is_dev() {
+        window
+            .app_handle()
+            .config()
+            .build
+            .dev_url
+            .as_ref()
+            .and_then(|url| url.join("index.html").ok())
+    } else {
+        None
+    };
+    thread::spawn(move || {
+        if let Some(url) = dev_url {
+            for attempt in 1..=2 {
+                thread::sleep(Duration::from_secs(4));
+                if PENDING_SHOW.load(Ordering::SeqCst) != generation {
+                    return;
+                }
+                // Explicitly navigate to Vite. Reloading the browser's error URL
+                // can leave the failed document in place.
+                log::warn!("main: React not mounted, retrying dev navigation {attempt}/2");
+                if let Err(error) = window.navigate(url.clone()) {
+                    log::warn!("main: dev navigation failed: {error}");
+                }
+            }
+        }
+        thread::sleep(Duration::from_millis(2500));
+        if PENDING_SHOW.load(Ordering::SeqCst) == generation {
+            log::warn!("main: settings page readiness timed out");
+            schedule_main_show(&window, generation, "fallback");
+        }
     });
 }
 
@@ -137,10 +230,8 @@ pub(super) fn open_main_now(app: &AppHandle) {
         None => (980.0, 660.0),
     };
     log::info!("main: creating window ({width}x{height} logical)");
-    // 页面就绪过就置位：2.5 秒兜底据此判断「窗口一直没出来」，而不是
-    // 「用户已经打开又关掉了」——后者不该再被兜底弹出来。
-    let page_shown = Arc::new(AtomicBool::new(false));
-    let page_shown_for_load = page_shown.clone();
+    let generation = MAIN_SHOW_GEN.fetch_add(1, Ordering::SeqCst) + 1;
+    PENDING_SHOW.store(generation, Ordering::SeqCst);
     match WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
         // 任务栏和 Alt+Tab 里显示的名字：跟面板、格子区分开。
         .title("HexBench 设置")
@@ -155,51 +246,15 @@ pub(super) fn open_main_now(app: &AppHandle) {
         // 用户先看到的是一个按屏幕算出来的、纯白的空框，随后才被上次的尺寸覆盖。
         .visible(false)
         .on_page_load(move |window, payload| {
-            if payload.event() == tauri::webview::PageLoadEvent::Finished {
-                page_shown_for_load.store(true, Ordering::SeqCst);
-                schedule_main_show(&window, Duration::from_millis(40), "page load");
+            if !tauri::is_dev() && payload.event() == tauri::webview::PageLoadEvent::Finished {
+                schedule_main_show(&window, generation, "page load");
             }
         })
         .build()
     {
-        Ok(window) => {
-            MAIN_SHOW_GEN.fetch_add(1, Ordering::SeqCst);
-            // 兜底：页面一直没加载完（资源坏了、WebView2 卡住）也得让窗口出现，
-            // 一直藏着比白框更糟——用户会以为没打开。2.5 秒给足慢机器的余量：
-            // 正常情况下页面在 1 秒内就绪，走到这里说明是真出问题了。
-            let watchdog = window.clone();
-            thread::spawn(move || {
-                thread::sleep(Duration::from_millis(2500));
-                // A cold Vite server may not yet be serving the module graph.
-                // Retry once, only in dev and only while this window is still waiting.
-                if tauri::is_dev()
-                    && !page_shown.load(Ordering::SeqCst)
-                    && !watchdog.is_visible().unwrap_or(true)
-                {
-                    thread::sleep(Duration::from_millis(2500));
-                    if !page_shown.load(Ordering::SeqCst) && !watchdog.is_visible().unwrap_or(true) {
-                        log::warn!("main: dev page still pending, retrying once");
-                        if let Err(error) = watchdog.reload() {
-                            log::warn!("main: dev reload failed: {error}");
-                        } else {
-                            thread::sleep(Duration::from_secs(5));
-                        }
-                    }
-                }
-                // 页面就绪过（窗口可能已经被用户关掉）：兜底不该把它再弹出来。
-                if page_shown.load(Ordering::SeqCst) {
-                    return;
-                }
-                if watchdog.is_visible().unwrap_or(false) {
-                    return;
-                }
-                log::warn!("main: page never finished loading, showing anyway");
-                let handle = watchdog.app_handle().clone();
-                let target = watchdog.clone();
-                let _ = handle.run_on_main_thread(move || show_main_window_ready(&target, "fallback"));
-            });
-        }
+        Ok(window) => watch_settings_load(window, generation),
         Err(error) => {
+            cancel_pending_show();
             // 打不开设置窗口时不能只写日志：从托盘 / 热键点进来的用户会以为什么都没发生。
             log::error!("main window: build failed: {error}");
             use tauri_plugin_dialog::DialogExt;

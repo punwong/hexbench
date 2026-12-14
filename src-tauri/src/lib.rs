@@ -1317,6 +1317,8 @@ pub fn run() {
     let shared = Arc::new(Mutex::new(Shared::new(loaded)));
     let engine_shared = shared.clone();
 
+    let context = tauri::generate_context!();
+    settings_window::wait_for_dev_server(context.config().build.dev_url.as_ref());
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
             // `hexbench-app --overlay` is a convenience for scripts and for
@@ -1706,6 +1708,20 @@ pub fn run() {
         })
         .on_window_event(|window, event| {
             if let WindowEvent::DragDrop(drop) = event {
+                // Handle framework fallback events before starting the launcher watcher.
+                if window.label().starts_with(NOTE_LABEL_PREFIX) {
+                    if let tauri::DragDropEvent::Drop { paths, .. } = drop {
+                        notes::deliver_drop(window.app_handle(), window.label(), paths);
+                    }
+                    return;
+                }
+                if let tauri::DragDropEvent::Drop { paths, .. } = drop {
+                    let (x, y) = hexbench_core::sys::cursor_position();
+                    if let Some(label) = notes::note_at(window.app_handle(), x, y) {
+                        notes::deliver_drop(window.app_handle(), &label, paths);
+                        return;
+                    }
+                }
                 // 一旦有东西被拖进来，就记下文件列表并开始盯光标（面板可能在中途才呼出）。
                 if let tauri::DragDropEvent::Enter { paths, .. } = &drop {
                     if hexbench_core::drop_target::is_dragging_out() {
@@ -1779,22 +1795,6 @@ pub fn run() {
                             }
                         }
                     }
-                }
-                // 钉在桌面上的便签：拖图片进来就追加到这条便签。
-                if window.label().starts_with("note-") {
-                    if let tauri::DragDropEvent::Drop { paths, .. } = &drop {
-                        let list: Vec<String> = paths
-                            .iter()
-                            .map(|path| path.to_string_lossy().to_string())
-                            .collect();
-                        let id = window.label().trim_start_matches("note-").to_string();
-                        let _ = window.app_handle().emit_to(
-                            window.label(),
-                            "note-dropped",
-                            serde_json::json!({ "id": id, "paths": list }),
-                        );
-                    }
-                    return;
                 }
                 if window.label() == "launcher" {
                     // 拖到面板上时，把坐标交给界面：由它判断落点在哪个格子上
@@ -1906,7 +1906,7 @@ pub fn run() {
                     return;
                 }
                 api.prevent_close();
-                let _ = window.emit("note-close-requested", ());
+                let _ = window.app_handle().emit_to(window.label(), "note-close-requested", ());
                 return;
             }
             // Other windows (launcher, overlay, fences) keep the cheap hide/show toggle.
@@ -1915,6 +1915,7 @@ pub fn run() {
                 let _ = window.hide();
                 return;
             }
+            settings_window::cancel_pending_show();
             // The app lives in the tray, so closing the window must not quit.
             // See below: it is hidden now and destroyed a little later.
             api.prevent_close();
@@ -1957,7 +1958,7 @@ pub fn run() {
                 }
             });
         })
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("error while building HexBench")
         .run(|_, event| match event {
             RunEvent::ExitRequested { api, .. } => {

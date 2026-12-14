@@ -431,7 +431,11 @@ pub(super) fn open_settings(page: String, tab: Option<String>, app: AppHandle) {
 
 /// 主窗口页面挂载时来取「本来要去的那一页」；没有就返回 null。
 #[tauri::command]
-pub(super) fn take_pending_page(app: AppHandle) -> Option<(String, Option<String>)> {
+pub(super) fn take_pending_page(
+    app: AppHandle,
+    window: tauri::WebviewWindow,
+) -> Option<(String, Option<String>)> {
+    settings_window::frontend_mounted(&window);
     app.state::<AppState>()
         .pending_page
         .lock()

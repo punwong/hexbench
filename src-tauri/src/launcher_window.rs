@@ -96,7 +96,7 @@ pub(super) fn watch_external_drag(app: AppHandle, paths: Vec<String>) {
                 // 已经发过 DragLeave、光标却还在面板里，再照常落下去就是把
                 // 用户取消掉的文件移走。
                 let cancelled = DRAG_CANCELLED.swap(false, Ordering::SeqCst);
-                if inside && !paths.is_empty() && !cancelled {
+                if inside && !paths.is_empty() && !cancelled && notes::note_at(&app, x, y).is_none() {
                     let _ = app.emit(
                         "launcher-dropped",
                         serde_json::json!({
