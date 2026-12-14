@@ -238,7 +238,7 @@ pub(super) fn notes_delete_selected(
 ) -> Result<usize, String> {
     let _guard = NOTE_WRITES.lock().unwrap_or_else(|e| e.into_inner());
     let root = notes_root(&state)?;
-    if root != PathBuf::from(folder) {
+    if root != Path::new(&folder) {
         return Err("便签目录已变化，请重新选择".into());
     }
     if note_pins(&app).iter().any(|pin| ids.contains(&pin.id)) {
