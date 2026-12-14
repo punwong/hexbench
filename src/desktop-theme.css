@@ -1,44 +1,19 @@
-/* Shared palette for the independent panel, note and site WebViews. */
+@import "./palette.css";
+
 :root {
-  color-scheme: light;
-  --bg: #fff;
-  --sidebar: #edf1f3;
-  --surface: #f5f7f8;
-  --surface-2: #e8eef1;
-  --text: #18252c;
-  --muted: #586a75;
-  --line: #162f411f;
-  --accent: #006d66;
-  --on-accent: white;
-  --pick: #d7ebe7;
-  --danger: #b62c2c;
-  --note: #c4871d;
+  --surface: var(--subtle);
+  --pick: var(--selected);
+  --hover: var(--surface-2);
+  --note: var(--blue);
   --ease: cubic-bezier(.2,0,0,1);
   --glide: cubic-bezier(.25,.9,.3,1);
-}
-:root[data-theme="dark"] {
-  color-scheme: dark;
-  --bg: #171d22;
-  --sidebar: #15191d;
-  --surface: #20272d;
-  --surface-2: #2b343c;
-  --text: #edf3f6;
-  --muted: #a2b2bd;
-  --line: #ecf5ff21;
-  --accent: #72d9c8;
-  --on-accent: #062e2b;
-  --pick: #214541;
-  --danger: #ff908c;
-  --note: #efbc64;
-}
-:root {
-  --marquee-line: var(--accent);
-  --marquee-fill: color-mix(in srgb, var(--accent) 9%, transparent);
-  --gesture-line: color-mix(in srgb, var(--accent) 80%, transparent);
-  --gesture-glow: color-mix(in srgb, var(--accent) 16%, transparent);
+  --marquee-line: var(--blue);
+  --marquee-fill: color-mix(in srgb, var(--text) 8%, transparent);
+  --gesture-line: color-mix(in srgb, var(--blue) 88%, transparent);
+  --gesture-glow: color-mix(in srgb, var(--blue) 12%, transparent);
 }
 body :is(button, [role="button"]):focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--blue);
   outline-offset: -2px;
 }
 @media (prefers-reduced-motion: reduce) {

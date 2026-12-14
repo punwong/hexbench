@@ -822,33 +822,33 @@ impl Brushes {
             bg: solid(
                 dc,
                 if dark {
-                    rgb(23, 29, 34, alpha)
+                    rgb(33, 33, 33, alpha)
                 } else {
-                    rgb(250, 252, 252, alpha)
+                    rgb(255, 255, 255, alpha)
                 },
             )?,
             header: solid(
                 dc,
                 if dark {
-                    rgb(32, 39, 45, header_alpha)
+                    rgb(43, 43, 43, header_alpha)
                 } else {
-                    rgb(237, 241, 243, header_alpha)
+                    rgb(248, 248, 248, header_alpha)
                 },
             )?,
             text: solid(
                 dc,
                 if dark {
-                    rgb(237, 243, 246, 1.0)
+                    rgb(244, 244, 244, 1.0)
                 } else {
-                    rgb(24, 37, 44, 1.0)
+                    rgb(27, 27, 27, 1.0)
                 },
             )?,
             muted: solid(
                 dc,
                 if dark {
-                    rgb(175, 190, 201, 1.0)
+                    rgb(180, 180, 180, 1.0)
                 } else {
-                    rgb(80, 99, 110, 1.0)
+                    rgb(92, 92, 92, 1.0)
                 },
             )?,
             line: solid(
@@ -862,17 +862,17 @@ impl Brushes {
             hover: solid(
                 dc,
                 if dark {
-                    rgb(190, 224, 240, 0.09)
+                    rgb(255, 255, 255, 0.09)
                 } else {
-                    rgb(22, 47, 65, 0.07)
+                    rgb(0, 0, 0, 0.07)
                 },
             )?,
             pick: solid(
                 dc,
                 if dark {
-                    rgb(114, 217, 200, 0.20)
+                    rgb(255, 255, 255, 0.16)
                 } else {
-                    rgb(0, 109, 102, 0.15)
+                    rgb(0, 0, 0, 0.12)
                 },
             )?,
             // 滚动条要能看见：以前最浓也只有 10%，浅色壁纸上的格子等于没有。
@@ -887,20 +887,20 @@ impl Brushes {
             gesture_line: solid(
                 dc,
                 if dark {
-                    rgb(114, 217, 200, 0.85)
+                    rgb(131, 180, 255, 0.90)
                 } else {
-                    rgb(0, 109, 102, 0.80)
+                    rgb(37, 99, 206, 0.85)
                 },
             )?,
             gesture_glow: solid(
                 dc,
                 if dark {
-                    rgb(114, 217, 200, 0.20)
+                    rgb(131, 180, 255, 0.12)
                 } else {
-                    rgb(0, 109, 102, 0.15)
+                    rgb(37, 99, 206, 0.12)
                 },
             )?,
-            label_bg: solid(dc, rgb(24, 37, 44, 0.94))?,
+            label_bg: solid(dc, rgb(27, 27, 27, 0.94))?,
             label_text: solid(dc, rgb(255, 255, 255, 1.0))?,
             label_dim: solid(dc, rgb(255, 255, 255, 0.45))?,
         })
@@ -2559,7 +2559,7 @@ impl FenceWindow {
                     unsafe {
                         dc.FillRoundedRectangle(&highlight, brush);
                         if picked {
-                            dc.DrawRoundedRectangle(&highlight, &self.brushes.gesture_line, 1.5, None);
+                            dc.DrawRoundedRectangle(&highlight, &self.brushes.muted, 1.0, None);
                         }
                     }
                 }

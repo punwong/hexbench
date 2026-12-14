@@ -4,6 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>HexBench 虚拟键盘</title>
+    <link rel="stylesheet" href="/src/palette.css" />
     <style>
       html, body { margin: 0; height: 100%; background: transparent; overflow: hidden; }
       ::-webkit-scrollbar { display: none; width: 0; height: 0; }
@@ -12,15 +13,12 @@
       #root { display: flex; align-items: flex-start; justify-content: flex-start; width: 96px; height: 36px; overflow: hidden; }
       .kb-icon {
         width: 96px; height: 36px; display: flex; align-items: center; justify-content: center;
-        border-radius: 18px; background: #f6faf9; color: #006d66;
-        box-shadow: inset 0 0 0 1px #658e8b60;
+        border-radius: 18px; background: var(--raised); color: var(--text);
+        box-shadow: inset 0 0 0 1px var(--line);
         cursor: grab;
       }
       .kb-icon:active { cursor: grabbing; }
-      .kb-icon-dark {
-        background: #20272d; color: #72d9c8;
-      }
-      .kb-icon:hover { box-shadow: inset 0 0 0 1.5px currentColor; }
+      .kb-icon:hover { box-shadow: inset 0 0 0 1.5px var(--blue); }
       .kb-icon:active svg { transform: scale(.94); }
     </style>
   </head>

@@ -89,7 +89,7 @@
       .tab:hover { background: var(--pick); }
 
       .tab.active {
-        border-color: var(--accent);
+        border-color: var(--blue);
         background: var(--pick);
       }
 
@@ -124,8 +124,8 @@
         color: var(--muted);
       }
       .tab, #reload { width: 28px; height: 28px; }
-      .tab.active { color: var(--accent); border-color: var(--accent); background: var(--pick); }
-      .tab:hover, #reload:hover { color: var(--accent); background: var(--surface-2); }
+      .tab.active span { color: var(--primary); }
+      .tab:hover, #reload:hover { color: var(--primary); background: var(--surface-2); }
       #problem { color: var(--danger); }
       #tabs[aria-busy="true"] .tab.active { border-style: dashed; }
     </style>

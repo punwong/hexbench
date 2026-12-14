@@ -1,24 +1,4 @@
-/* 虚拟键盘：和设置窗口同一套底色分层（白底灰键，不用边框），只是更紧凑。 */
-
-:root {
-  --kb-bg: #ffffff;
-  --kb-key: #edf1f3;
-  --kb-key-hot: #d7ebe7;
-  --kb-text: #18252c;
-  --kb-muted: #52626b;
-  --kb-accent: #006d66;
-  --kb-accent-text: #ffffff;
-}
-
-.kb-dark {
-  --kb-bg: #171d22;
-  --kb-key: #29323a;
-  --kb-key-hot: #364843;
-  --kb-text: #edf3f6;
-  --kb-muted: #b4c2ca;
-  --kb-accent: #72d9c8;
-  --kb-accent-text: #171d22;
-}
+@import "./palette.css";
 
 * {
   box-sizing: border-box;
@@ -49,8 +29,8 @@ body {
   flex-direction: column;
   gap: 6px;
   padding: 8px 10px 10px;
-  background: var(--kb-bg);
-  color: var(--kb-text);
+  background: var(--bg);
+  color: var(--text);
 }
 
 .kb-bar {
@@ -61,7 +41,7 @@ body {
 }
 
 .kb-hint {
-  color: var(--kb-muted);
+  color: var(--muted);
   font-size: 12px;
 }
 
@@ -69,15 +49,15 @@ body {
   border: 0;
   border-radius: 7px;
   padding: 4px 10px;
-  background: var(--kb-key);
-  color: var(--kb-text);
+  background: var(--surface-2);
+  color: var(--text);
   font: inherit;
   font-size: 12px;
   cursor: pointer;
 }
 
 .kb-close:hover {
-  background: var(--kb-key-hot);
+  background: var(--selected);
 }
 
 .kb-body {
@@ -119,8 +99,8 @@ body {
   height: 100%;
   border: 0;
   border-radius: 7px;
-  background: var(--kb-key);
-  color: var(--kb-text);
+  background: var(--surface-2);
+  color: var(--text);
   font: inherit;
   font-weight: 500;
   cursor: pointer;
@@ -128,21 +108,16 @@ body {
 }
 
 .kb-key:hover {
-  background: var(--kb-key-hot);
+  background: var(--selected);
 }
 
 .kb-key:active {
-  background: var(--kb-key-hot);
+  background: var(--selected);
 }
 
 .kb-key-mod {
-  color: var(--kb-muted);
+  color: var(--muted);
   font-size: 12px;
-}
-
-.kb-key-armed {
-  background: var(--kb-accent);
-  color: var(--kb-accent-text);
 }
 
 .kb-key-blank {
@@ -202,8 +177,8 @@ body {
   border: 0;
   border-radius: 7px;
   padding: 4px 10px;
-  background: var(--kb-key);
-  color: var(--kb-text);
+  background: var(--surface-2);
+  color: var(--text);
   font: inherit;
   font-size: 12px;
   cursor: pointer;
@@ -215,7 +190,7 @@ body {
 
 .kb-rec:hover,
 .kb-macro:hover {
-  background: var(--kb-key-hot);
+  background: var(--selected);
 }
 
 .kb-rec-on {
@@ -228,7 +203,7 @@ body {
 }
 
 .kb-recorded {
-  color: var(--kb-muted);
+  color: var(--muted);
   font-size: 12px;
   max-width: 46vw;
   overflow: hidden;
@@ -237,16 +212,15 @@ body {
 }
 
 .kb-send {
-  background: var(--kb-accent);
-  color: var(--kb-accent-text);
+  background: var(--primary);
+  color: var(--on-primary);
 }
 
 .kb-send:hover {
-  background: var(--kb-accent);
+  background: var(--primary);
   opacity: 0.85;
 }
 
-/* 待按使用浅色描边，持续锁定使用实色和锁标记。 */
 .kb-key-mod { position: relative; }
 .kb-lock-mark {
   position: absolute;
@@ -255,26 +229,25 @@ body {
   pointer-events: none;
 }
 
-/* 已按下的修饰键不能被悬停的浅色盖掉：悬停只给一圈描边，
-   键本身保持深色——以前 hover 的浅底优先级更高，看起来像「没按上」。 */
+/* 待按时仅描边，第二次按下后反色并显示锁图标。 */
 .kb-key-armed,
 .kb-key-armed:hover,
 .kb-key-armed:active {
-  background: color-mix(in srgb, var(--kb-accent) 18%, var(--kb-bg));
-  color: var(--kb-accent);
-  box-shadow: inset 0 0 0 2px var(--kb-accent);
+  background: var(--surface-2);
+  color: var(--text);
+  box-shadow: inset 0 0 0 2px var(--blue);
 }
 
 .kb-key-armed.kb-key-locked {
-  background: var(--kb-accent);
-  color: var(--kb-accent-text);
+  background: var(--primary);
+  color: var(--on-primary);
   box-shadow: none;
 }
 
 .kb-key-armed.kb-key-locked:hover {
   box-shadow:
-    inset 0 0 0 2px var(--kb-key-hot),
-    0 0 0 2px var(--kb-key-hot);
+    inset 0 0 0 2px var(--selected),
+    0 0 0 2px var(--selected);
 }
 
 /* 三颗锁定指示灯：亮起来是深色，和真实键盘上的小灯一致。 */
@@ -299,13 +272,15 @@ body {
   padding: 2px 5px;
   font-size: 10px;
   letter-spacing: 0.04em;
-  color: var(--kb-muted);
-  background: var(--kb-key);
+  color: var(--muted);
+  background: var(--surface-2);
 }
 
 .kb-led-on {
-  background: var(--kb-accent);
-  color: var(--kb-accent-text);
+  background: var(--surface-2);
+  color: var(--blue);
+  box-shadow: inset 0 -2px var(--blue);
+  font-weight: 600;
 }
 
 /* 键面：上面小字是 Shift 后的符号，下面是大字的基础字符。 */
@@ -320,12 +295,12 @@ body {
 
 .kb-shift {
   font-size: 9px;
-  color: var(--kb-muted);
+  color: var(--muted);
 }
 
 .kb-key-armed .kb-shift,
 .kb-key-armed .kb-face {
-  color: var(--kb-accent-text);
+  color: var(--on-primary);
   opacity: 0.75;
 }
 
@@ -340,10 +315,10 @@ body {
 }
 
 .kb-key:not(.kb-key-blank,.kb-key-armed) {
-  box-shadow: inset 0 -2px 0 color-mix(in srgb,var(--kb-text) 10%,transparent);
+  box-shadow: inset 0 -2px 0 color-mix(in srgb,var(--text) 10%,transparent);
 }
-.kb-key:active:not(.kb-key-blank) { box-shadow: inset 0 0 0 2px var(--kb-accent); }
-.kb-key-mod:not(.kb-key-armed) { background: color-mix(in srgb,var(--kb-text) 7%,var(--kb-key)); }
-.kb-key-mod:hover:not(.kb-key-armed) { background: var(--kb-key-hot); }
+.kb-key:active:not(.kb-key-blank) { box-shadow: inset 0 0 0 2px var(--primary); }
+.kb-key-mod:not(.kb-key-armed) { background: color-mix(in srgb,var(--text) 7%,var(--surface-2)); }
+.kb-key-mod:hover:not(.kb-key-armed) { background: var(--selected); }
 .kb-recorded { font-variant-numeric: tabular-nums; }
 @media (prefers-reduced-motion: reduce) { * { transition-duration: 1ms !important; } }

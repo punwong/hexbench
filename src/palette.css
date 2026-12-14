@@ -1,0 +1,42 @@
+/* Shared by the settings and desktop WebViews. Surfaces and selections
+   stay neutral. Blue is reserved for focus, links and thin indicators. */
+:root {
+  color-scheme: light;
+  --bg: #ffffff;
+  --sidebar: #f8f8f8;
+  --raised: #ffffff;
+  --subtle: #f7f7f7;
+  --surface-2: #f1f1f1;
+  --surface-3: #eaeaea;
+  --selected: #e5e5e5;
+  --line: #0000001a;
+  --text: #1b1b1b;
+  --text-2: #373737;
+  --muted: #656565;
+  --primary: #1c1c1c;
+  --on-primary: #ffffff;
+  --blue: #2563ce;
+  --switch-off: #999999;
+  --danger: #b62c2c;
+  --warn: #925400;
+}
+:root[data-theme="dark"], .kb-dark, .kb-icon-dark {
+  color-scheme: dark;
+  --bg: #212121;
+  --sidebar: #181818;
+  --raised: #2b2b2b;
+  --subtle: #282828;
+  --surface-2: #303030;
+  --surface-3: #383838;
+  --selected: #404040;
+  --line: #ffffff1f;
+  --text: #f4f4f4;
+  --text-2: #dedede;
+  --muted: #b4b4b4;
+  --primary: #f5f5f5;
+  --on-primary: #191919;
+  --blue: #83b4ff;
+  --switch-off: #737373;
+  --danger: #ff908c;
+  --warn: #ffc475;
+}
