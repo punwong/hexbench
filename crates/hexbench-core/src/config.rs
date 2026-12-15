@@ -1320,6 +1320,15 @@ mod tests {
         let (config, source) = load(&path);
         assert_eq!(source, LoadSource::Default);
         assert!(config.enabled);
+        assert_eq!(config.trigger.position, BandPosition::Bottom);
+        assert_eq!(config.trigger.sides, Sides::Both);
+        assert_eq!(config.trigger.ratio, 0.10);
+
+        // The first launch persists these values before onboarding.
+        save(&path, &config).unwrap();
+        let (reopened, source) = load(&path);
+        assert_eq!(source, LoadSource::Main);
+        assert_eq!(reopened.trigger, config.trigger);
 
         let _ = fs::remove_dir_all(&dir);
     }

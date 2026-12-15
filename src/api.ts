@@ -241,9 +241,9 @@ export async function createVirtualDesktop(): Promise<void> {
   await invoke("create_virtual_desktop");
 }
 
-export async function showTriggerOverlay(): Promise<void> {
+export async function showTriggerOverlay(trigger: Config["trigger"]): Promise<void> {
   if (!isTauri) return;
-  await invoke("show_trigger_overlay");
+  await invoke("show_trigger_overlay", { trigger });
 }
 
 const MOCK_APPS: RunningApp[] = [

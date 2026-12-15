@@ -18,7 +18,6 @@ export default defineConfig({
         overlay: "overlay.html",
         launcher: "launcher.html",
         keyboard: "keyboard.html",
-        "keyboard-icon": "keyboard-icon.html",
         note: "note.html",
         "snap-guides": "snap-guides.html",
         web: "web.html",

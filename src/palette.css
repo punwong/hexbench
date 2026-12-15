@@ -20,7 +20,7 @@
   --danger: #b62c2c;
   --warn: #925400;
 }
-:root[data-theme="dark"], .kb-dark, .kb-icon-dark {
+:root[data-theme="dark"], .kb-dark {
   color-scheme: dark;
   --bg: #212121;
   --sidebar: #181818;

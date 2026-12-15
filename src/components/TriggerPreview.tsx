@@ -1,3 +1,4 @@
+import "./trigger-preview.css";
 import type { MonitorDto, Side, TriggerSettings } from "../types";
 
 const WIDTH = 640;
@@ -134,17 +135,17 @@ export function previewRegions(
 export function TriggerPreview({
   monitors,
   trigger,
+  fullscreen = false,
 }: {
   monitors: MonitorDto[];
   trigger: TriggerSettings;
+  fullscreen?: boolean;
 }) {
   if (monitors.length === 0) {
     return <div className="callout">正在读取显示器…</div>;
   }
 
   const regions = previewRegions(monitors, trigger);
-  const width = monitors.length === 1 ? 400 : WIDTH;
-  const pad = monitors.length === 1 ? 10 : PAD;
 
   const minX = Math.min(...monitors.map((m) => m.x));
   const maxX = Math.max(...monitors.map((m) => m.x + m.w));
@@ -152,22 +153,28 @@ export function TriggerPreview({
   const maxY = Math.max(...monitors.map((m) => m.y + m.h));
   const spanX = maxX - minX;
   const spanY = maxY - minY;
-  const scale = Math.min((width - pad * 2) / spanX, (HEIGHT - pad * 2) / spanY);
-  const offsetX = pad + (width - pad * 2 - spanX * scale) / 2 - minX * scale;
-  const offsetY = pad + (HEIGHT - pad * 2 - spanY * scale) / 2 - minY * scale;
+  // In the transparent desktop window the SVG viewBox uses physical pixels.
+  // WebView maps it to its viewport, including negative origins and DPI scaling.
+  const width = fullscreen ? spanX : monitors.length === 1 ? 400 : WIDTH;
+  const height = fullscreen ? spanY : HEIGHT;
+  const pad = fullscreen ? 0 : monitors.length === 1 ? 10 : PAD;
+  const scale = Math.min((width - pad * 2) / spanX, (height - pad * 2) / spanY);
+  const offsetX = (width - spanX * scale) / 2 - minX * scale;
+  const offsetY = (height - spanY * scale) / 2 - minY * scale;
   const sx = (x: number) => offsetX + x * scale;
   const sy = (y: number) => offsetY + y * scale;
 
   return (
     <svg
-      className="map"
-      viewBox={`0 0 ${width} ${HEIGHT}`}
+      className={fullscreen ? "trigger-map screen-preview" : "trigger-map map"}
+      viewBox={`0 0 ${width} ${height}`}
+      preserveAspectRatio={fullscreen ? "none" : "xMidYMid meet"}
       role="img"
       aria-label="触发范围预览"
     >
-      {monitors.map((monitor) => {
-        return (
-          <g key={monitor.index}>
+      {monitors.map((monitor) => (
+        <g key={monitor.index}>
+          {!fullscreen && (
             <rect
               className={`monitor ${monitor.primary ? "primary" : ""}`}
               x={sx(monitor.x)}
@@ -176,48 +183,43 @@ export function TriggerPreview({
               height={monitor.h * scale}
               rx={7}
             />
-            {bandRanges(monitor, trigger).map(([y0, y1], index) => (
-              <rect
-                key={`band-${index}`}
-                className="band-area"
-                x={sx(monitor.x)}
-                y={sy(y0)}
-                width={monitor.w * scale}
-                height={Math.max(3, (y1 - y0) * scale)}
-                rx={4}
-              />
-            ))}
-            <text
-              className="monitor-label strong"
-              x={sx(monitor.x) + 10}
-              y={sy(monitor.y) + 18}
-            >
-              {monitor.primary ? "主屏" : `屏 ${monitor.index + 1}`}
-            </text>
-            <text
-              className="monitor-label"
-              x={sx(monitor.x) + 10}
-              y={sy(monitor.y) + 33}
-            >
-              {monitor.w} × {monitor.h}
-            </text>
-          </g>
-        );
-      })}
-
+          )}
+          {bandRanges(monitor, trigger).map(([y0, y1], index) => (
+            <rect
+              key={index}
+              className="trigger-area"
+              x={sx(monitor.x)}
+              y={sy(y0)}
+              width={monitor.w * scale}
+              height={Math.max(3, (y1 - y0) * scale)}
+              rx={4}
+            />
+          ))}
+          {!fullscreen && (
+            <>
+              <text className="monitor-label strong" x={sx(monitor.x) + 10} y={sy(monitor.y) + 18}>
+                {monitor.primary ? "主屏" : `屏 ${monitor.index + 1}`}
+              </text>
+              <text className="monitor-label" x={sx(monitor.x) + 10} y={sy(monitor.y) + 33}>
+                {monitor.w} × {monitor.h}
+              </text>
+            </>
+          )}
+        </g>
+      ))}
       {regions.map((region, index) => {
-        const blockWidth = 9;
-        const x =
-          region.side === "left" ? sx(region.edgeX) : sx(region.edgeX) - blockWidth;
+        // edgeX is the last included pixel. Keep the blue marker inside the screen.
+        const blockWidth = fullscreen ? 12 : 9;
+        const x = region.side === "left" ? sx(region.edgeX) : sx(region.edgeX + 1) - blockWidth;
         return (
           <rect
-            key={`zone-${index}`}
-            className="band zone"
+            key={index}
+            className="trigger-edge"
             x={x}
             y={sy(region.y0)}
             width={blockWidth}
             height={Math.max(3, (region.y1 - region.y0) * scale)}
-            rx={2}
+            rx={fullscreen ? 3 : 2}
           />
         );
       })}

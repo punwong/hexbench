@@ -92,7 +92,8 @@ fn show_main_window_ready(window: &tauri::WebviewWindow, reason: &str) {
     use tauri_plugin_window_state::WindowExt;
 
     // 页面加载和显示之间隔着几十毫秒，这中间窗口可能已经被回收掉了。
-    if window.hwnd().is_err() || window.is_visible().unwrap_or(false) {
+    let Ok(hwnd) = window.hwnd() else { return };
+    if window.is_visible().unwrap_or(false) {
         return;
     }
     // 页面加载和插件恢复状态是两条线，谁先到不一定；这里自己再套一次，
@@ -100,6 +101,7 @@ fn show_main_window_ready(window: &tauri::WebviewWindow, reason: &str) {
     if let Err(error) = window.restore_state(window_state_flags()) {
         log::warn!("main: restore window state failed: {error}");
     }
+    taskbar::set_window_icons(hwnd.0);
     let _ = window.show();
     if let Err(error) = window.set_focus() {
         log::warn!("main: set_focus failed: {error}");

@@ -10,6 +10,7 @@ import {
   profileDelete,
   profileRename,
   runningApps,
+  showTriggerOverlay,
 } from "../api";
 import { TriggerPreview } from "../components/TriggerPreview";
 import {
@@ -29,14 +30,12 @@ export function EdgePage({
   config,
   update,
   monitors,
-  onPreview,
 }: {
   tab: EdgeTab;
   setTab: (value: EdgeTab) => void;
   config: Config;
   update: UpdateConfig;
   monitors: MonitorDto[];
-  onPreview: () => void;
 }) {
 
   const profiles = config.profiles;
@@ -172,14 +171,7 @@ export function EdgePage({
         {error && <p className="sub">{error}</p>}
       </Card>
       ) : tab === "trigger" ? (
-        <>
-          <TriggerPage
-            config={config}
-            update={update}
-            monitors={monitors}
-            onPreview={onPreview}
-          />
-        </>
+        <TriggerPage config={config} update={update} monitors={monitors} />
       ) : (
         <GuardsPage config={config} update={update} />
       )}
@@ -190,14 +182,26 @@ export function TriggerPage({
   config,
   update,
   monitors,
-  onPreview,
 }: {
   config: Config;
   update: UpdateConfig;
   monitors: MonitorDto[];
-  onPreview: () => void;
 }) {
   const trigger = config.trigger;
+  const [startingPreview, setStartingPreview] = useState(false);
+  const [previewError, setPreviewError] = useState<string | null>(null);
+  const preview = async () => {
+    setPreviewError(null);
+    setStartingPreview(true);
+    try {
+      await showTriggerOverlay(trigger);
+    } catch (reason) {
+      setPreviewError(String(reason));
+    } finally {
+      setStartingPreview(false);
+    }
+  };
+
   const positionLabel =
     trigger.position === "bottom" ? "底部" : trigger.position === "top" ? "顶部" : "上下";
   const sidesLabel =
@@ -219,14 +223,16 @@ export function TriggerPage({
             <button
               type="button"
               className="btn"
-              title="在屏幕上显示 5 秒"
-              onClick={onPreview}
+              title="预览当前触发区域，5 秒后自动收起"
+              disabled={startingPreview || monitors.length === 0}
+              onClick={() => void preview()}
             >
-              在屏幕上预览
+              {startingPreview ? "正在显示预览…" : "在屏幕上预览"}
             </button>
           </div>
         }
       >
+        {previewError && <p className="row-error" role="alert">{previewError}</p>}
         <div className={monitors.length === 1 ? "trigger-preview single" : "trigger-preview"}>
           <TriggerPreview monitors={monitors} trigger={trigger} />
           <div className="trigger-caption">

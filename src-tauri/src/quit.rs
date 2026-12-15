@@ -87,6 +87,7 @@ pub(super) fn request_quit(app: &AppHandle) {
 /// teardown cannot look like a frozen app.
 fn finish_quit(app: &AppHandle) {
     QUITTING.store(true, Ordering::SeqCst);
+    taskbar::remove();
     hide_all_windows(app);
     thread::spawn(|| {
         // Safety net in case the hard exit below never runs.

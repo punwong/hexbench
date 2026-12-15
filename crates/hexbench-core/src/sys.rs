@@ -346,31 +346,6 @@ pub fn copy_files_to_clipboard(paths: &[std::path::PathBuf]) -> Result<(), Strin
     Ok(())
 }
 
-/// 把窗口裁成 `width × height` 的圆角区域：Windows 对窗口有最小宽度限制，
-/// 胶囊只能开成 136 宽，用窗口区域把它裁成一个 44 的小圆钮，空白部分连
-/// 鼠标点击都不会命中。
-pub fn set_window_round_region(hwnd: isize, width: i32, height: i32) -> bool {
-    use windows_sys::Win32::Graphics::Gdi::SetWindowRgn;
-    use windows_sys::Win32::Graphics::Gdi::{CreateRoundRectRgn, DeleteObject};
-    // SAFETY: 区域句柄交给系统后由系统释放（SetWindowRgn 成功即接管）。
-    unsafe {
-        // 圆角矩形：页面把窗口区域填满，圆角由区域裁出来——WebView2 会在
-        // 区域里补一层默认底色，只有让页面画满区域才看不到那块灰。
-        // 半径取高度的 22%（44 高就是 10），1 位区域的锯齿在这个半径下不明显。
-        // 半径取高度的一半 = 胶囊形（扁宽圆角矩形）。
-        let radius = (height / 2).max(2);
-        let region = CreateRoundRectRgn(0, 0, width + 1, height + 1, radius, radius);
-        if region.is_null() {
-            return false;
-        }
-        if SetWindowRgn(hwnd as _, region, 1) == 0 {
-            let _ = DeleteObject(region);
-            return false;
-        }
-        true
-    }
-}
-
 /// 把纯文本放进剪贴板（便签的「复制」按钮用）。
 pub fn set_clipboard_text(text: &str) -> Result<(), String> {
     if text.is_empty() {

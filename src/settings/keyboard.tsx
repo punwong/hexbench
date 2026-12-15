@@ -111,7 +111,7 @@ export function KeyboardPage({
   return (
     <div className="stack" data-recording={recordingId ?? undefined}>
       <Card
-        title="虚拟键盘"
+        title="启用与显示"
         action={
           <button type="button" className="btn" disabled={!keyboard.enabled} onClick={() => void setKeyboardVisible(!snap.keyboardVisible)}>
             {snap.keyboardVisible ? "收起键盘" : "显示键盘"}

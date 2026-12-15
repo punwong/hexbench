@@ -47,6 +47,7 @@ mod quit;
 mod rules;
 mod settings_window;
 mod snap_guides;
+mod taskbar;
 mod updater;
 mod watcher;
 mod web_layout;
@@ -84,7 +85,7 @@ struct MonitorDto {
     y: i32,
     w: i32,
     h: i32,
-    /// Work area (taskbar excluded): the trigger band and fence geometry use it.
+    /// Fence layout uses the work area. Trigger geometry uses the full display.
     work_x: i32,
     work_y: i32,
     work_w: i32,
@@ -206,6 +207,8 @@ struct AppState {
     /// 等窗口（和页面）起来之后由前端来取。主窗口关掉一阵子会被销毁，
     /// 直接 emit 会发给一个还不存在的页面，用户看到的就是「点齿轮没反应」。
     pending_page: Mutex<Option<(String, Option<String>)>>,
+    // The first preview event can arrive before the transparent WebView mounts.
+    overlay_preview: Mutex<Option<OverlayFrame>>,
     /// 托盘菜单：勾选项要跟着暂停状态走。
     tray_menu: Mutex<Option<Menu<tauri::Wry>>>,
 }
@@ -555,88 +558,16 @@ fn open_config_folder(state: State<'_, AppState>) {
 
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct OverlayRect {
-    x: i32,
-    y: i32,
-    w: i32,
-    h: i32,
-}
-
-#[derive(Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
 struct OverlayPayload {
-    bands: Vec<OverlayRect>,
-    zones: Vec<OverlayRect>,
+    generation: u64,
+    monitors: Vec<MonitorDto>,
+    trigger: config::TriggerSettings,
+    theme: config::Theme,
 }
 
-/// Trigger zones in physical pixels, relative to the top-left of the virtual
-/// screen, plus the virtual screen bounds the overlay window has to cover.
-fn overlay_geometry(
-    monitors: &[MonitorDto],
-    regions: &[RegionDto],
-    ratio: f64,
-    position: hexbench_core::model::BandPosition,
-) -> Option<(i32, i32, u32, u32, OverlayPayload)> {
-    let origin_x = monitors.iter().map(|m| m.x).min()?;
-    let origin_y = monitors.iter().map(|m| m.y).min()?;
-    let right = monitors.iter().map(|m| m.x + m.w).max()?;
-    let bottom = monitors.iter().map(|m| m.y + m.h).max()?;
-
-    // A 1px line would be invisible on a real screen; draw a narrow strip just
-    // inside the edge, which is still exactly the area the cursor has to touch.
-    const STRIP: i32 = 10;
-
-    let bands = monitors
-        .iter()
-        .flat_map(|monitor| {
-            // 只画工作区：任务栏不参与触发（引擎里由 exclude_taskbar 拦着），
-            // 预览也别糊在任务栏上。区域本身按整块屏算，但任务栏那一段永远不会命中。
-            let height = ((monitor.work_h as f64 * ratio).round() as i32).min(monitor.work_h);
-            let top = monitor.work_y;
-            let bottom = monitor.work_y + monitor.work_h - height;
-            let ranges: Vec<(i32, i32)> = match position {
-                hexbench_core::model::BandPosition::Bottom => vec![(bottom, monitor.work_y + monitor.work_h)],
-                hexbench_core::model::BandPosition::Top => vec![(top, top + height)],
-                hexbench_core::model::BandPosition::Both => {
-                    if top + height >= bottom {
-                        vec![(top, monitor.work_y + monitor.work_h)]
-                    } else {
-                        vec![(top, top + height), (bottom, monitor.work_y + monitor.work_h)]
-                    }
-                }
-            };
-            ranges.into_iter().map(move |(y0, y1)| OverlayRect {
-                x: monitor.x - origin_x,
-                y: y0 - origin_y,
-                w: monitor.w,
-                h: y1 - y0,
-            })
-        })
-        .collect();
-
-    let zones = regions
-        .iter()
-        .map(|region| {
-            let x = match region.side {
-                Side::Left => region.edge_x,
-                Side::Right => region.edge_x - STRIP + 1,
-            };
-            OverlayRect {
-                x: x - origin_x,
-                y: region.y0 - origin_y,
-                w: STRIP,
-                h: region.y1 - region.y0,
-            }
-        })
-        .collect();
-
-    Some((
-        origin_x,
-        origin_y,
-        (right - origin_x) as u32,
-        (bottom - origin_y) as u32,
-        OverlayPayload { bands, zones },
-    ))
+struct OverlayFrame {
+    payload: OverlayPayload,
+    rendered: std::sync::mpsc::Sender<()>,
 }
 
 #[derive(Clone, Serialize)]
@@ -660,44 +591,67 @@ fn running_apps() -> Vec<RunningAppDto> {
 }
 
 #[tauri::command]
-fn overlay_zones(state: State<'_, AppState>) -> OverlayPayload {
-    let shared = state
-        .shared
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    overlay_geometry(
-        &shared.monitors,
-        &shared.regions,
-        shared.config.trigger.ratio,
-        shared.config.trigger.position,
-    )
-    .map(|(_, _, _, _, payload)| payload)
-    .unwrap_or(OverlayPayload {
-        bands: Vec::new(),
-        zones: Vec::new(),
-    })
+fn overlay_zones(state: State<'_, AppState>) -> Option<OverlayPayload> {
+    let preview = state.overlay_preview.lock().unwrap_or_else(|e| e.into_inner());
+    preview.as_ref().map(|frame| frame.payload.clone())
 }
 
-fn open_overlay(app: &AppHandle) -> Result<(), String> {
+#[tauri::command]
+fn overlay_rendered(
+    window: tauri::WebviewWindow,
+    state: State<'_, AppState>,
+    generation: u64,
+    bands: usize,
+    edges: usize,
+) {
+    if window.label() != "overlay" || bands == 0 {
+        return;
+    }
+    let preview = state.overlay_preview.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(frame) = preview.as_ref().filter(|frame| frame.payload.generation == generation) {
+        log::info!("overlay: rendered #{generation}, {bands} bands, {edges} edges");
+        let _ = frame.rendered.send(());
+    }
+}
+
+fn open_overlay(app: &AppHandle, edited: Option<config::TriggerSettings>) -> Result<(), String> {
+    // Concurrent clicks must not build two windows or race a previous hide timer.
+    static PREVIEW: Mutex<()> = Mutex::new(());
+    let opening = PREVIEW.lock().unwrap_or_else(|e| e.into_inner());
     let state = app.state::<AppState>();
-    let (monitors, regions, trigger) = {
-        let shared = state
-            .shared
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        (
-            shared.monitors.clone(),
-            shared.regions.clone(),
-            shared.config.trigger.clone(),
-        )
+    let generation = OVERLAY_GEN.load(Ordering::SeqCst) + 1;
+    let payload = {
+        let shared = state.shared.lock().unwrap_or_else(|e| e.into_inner());
+        OverlayPayload {
+            generation,
+            monitors: shared.monitors.clone(),
+            // The settings page can preview changes before its debounced save.
+            trigger: edited.unwrap_or_else(|| shared.config.trigger.clone()),
+            theme: shared.config.ui.theme,
+        }
     };
 
-    let Some((origin_x, origin_y, width, height, payload)) =
-        overlay_geometry(&monitors, &regions, trigger.ratio, trigger.position)
-    else {
-        log::warn!("overlay: no monitors yet");
-        return Err("还没读到显示器，点「刷新」再试".to_string());
+    // Only position the native window here. The settings diagram and overlay
+    // share the same SVG renderer, including band rounding and seam exclusion.
+    let monitors = &payload.monitors;
+    let Some(first) = monitors.first() else {
+        return Err("还没读到显示器，请稍后重试。".into());
     };
+    let mut bounds = Rect::new(first.x, first.y, first.x + first.w, first.y + first.h);
+    for m in &monitors[1..] {
+        bounds.left = bounds.left.min(m.x);
+        bounds.top = bounds.top.min(m.y);
+        bounds.right = bounds.right.max(m.x + m.w);
+        bounds.bottom = bounds.bottom.max(m.y + m.h);
+    }
+    let (origin_x, origin_y) = (bounds.left, bounds.top);
+    let (width, height) = (bounds.width() as u32, bounds.height() as u32);
+
+    let (rendered, ready) = std::sync::mpsc::channel();
+    *state.overlay_preview.lock().unwrap_or_else(|e| e.into_inner()) = Some(OverlayFrame {
+        payload: payload.clone(),
+        rendered,
+    });
 
     let overlay = match app.get_webview_window("overlay") {
         Some(window) => window,
@@ -729,47 +683,47 @@ fn open_overlay(app: &AppHandle) -> Result<(), String> {
         log::warn!("overlay: set_ignore_cursor_events failed: {error}");
         return Err(error.to_string());
     }
-    if let Err(error) = overlay.show() {
-        log::warn!("overlay: show failed: {error}");
-        return Err(error.to_string());
-    }
+    overlay.emit_to("overlay", "overlay-zones", &payload).map_err(|e| e.to_string())?;
+    overlay.show().map_err(|e| e.to_string())?;
     log::info!(
-        "overlay: shown at {origin_x},{origin_y} {width}x{height} ({} bands, {} zones)",
-        payload.bands.len(),
-        payload.zones.len()
+        "overlay: shown at {origin_x},{origin_y} {width}x{height} ({} screens, {:?} {:?} {:.0}%)",
+        monitors.len(),
+        payload.trigger.position,
+        payload.trigger.sides,
+        payload.trigger.ratio * 100.0,
     );
-    if let Err(error) = overlay.emit("overlay-zones", payload) {
-        // 交不过去就别把它晾在屏幕上。
-        let _ = overlay.hide();
-        return Err(error.to_string());
-    }
 
     // 每次预览一个编号：5 秒内又点了一次，让后一次自己收尾，前一次的定时器
     // 不能把刚显示的预览关掉。
-    let generation = OVERLAY_GEN.fetch_add(1, Ordering::SeqCst) + 1;
+    OVERLAY_GEN.store(generation, Ordering::SeqCst);
     let handle = overlay.clone();
     thread::spawn(move || {
         thread::sleep(Duration::from_millis(5000));
+        let _closing = PREVIEW.lock().unwrap_or_else(|e| e.into_inner());
         if OVERLAY_GEN.load(Ordering::SeqCst) != generation {
             return;
         }
         let _ = handle.hide();
     });
 
+    // Only wait on the worker thread, never while holding the open/close lock.
+    // A newer click replaces the sender and supersedes this request.
+    drop(opening);
+    if ready.recv_timeout(Duration::from_secs(3)) == Err(std::sync::mpsc::RecvTimeoutError::Timeout)
+        && OVERLAY_GEN.load(Ordering::SeqCst) == generation
+    {
+        log::warn!("overlay: no render acknowledgement for #{generation}");
+        return Err("屏幕预览未能及时显示，请再试一次。".into());
+    }
     Ok(())
 }
 
 #[tauri::command]
-fn show_trigger_overlay(app: AppHandle) -> Result<(), String> {
-    // Building a WebView2 window re-enters the event loop: doing it on the
-    // command thread deadlocks the window creation, which is why the overlay
-    // used to appear as an invisible 800x600 window and nothing else.
-    thread::spawn(move || {
-        if let Err(error) = open_overlay(&app) {
-            log::warn!("overlay: {error}");
-        }
-    });
-    Ok(())
+async fn show_trigger_overlay(app: AppHandle, trigger: Option<config::TriggerSettings>) -> Result<(), String> {
+    // Creating WebView2 inside the main event loop can deadlock.
+    tauri::async_runtime::spawn_blocking(move || open_overlay(&app, trigger))
+        .await
+        .map_err(|error| error.to_string())?
 }
 
 #[derive(Clone, Serialize)]
@@ -1021,7 +975,8 @@ fn scale_at_cursor(app: &AppHandle) -> f64 {
         .unwrap_or(1.0)
 }
 
-fn build_tray(app: &AppHandle) -> tauri::Result<()> {
+// Retain the framework tray as a fallback if Explorer rejects native registration.
+fn build_fallback_tray(app: &AppHandle) -> tauri::Result<()> {
     let paused = {
         let state = app.state::<AppState>();
         let shared = state
@@ -1042,10 +997,8 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
     )?;
     *app.state::<AppState>().tray_menu.lock().unwrap() = Some(menu.clone());
 
-    let icon = match app.default_window_icon() {
-        Some(icon) => icon.clone(),
-        None => tauri::image::Image::from_bytes(include_bytes!("../icons/32x32.png"))?,
-    };
+    // A white tile keeps the black symbol legible on both light and dark taskbars.
+    let icon = tauri::image::Image::from_bytes(include_bytes!("../icons/32x32.png"))?;
 
     TrayIconBuilder::with_id("main")
         .icon(icon)
@@ -1357,7 +1310,7 @@ pub fn run() {
             } else if args.iter().any(|arg| arg == "--overlay") {
                 let handle = app.clone();
                 thread::spawn(move || {
-                    let _ = open_overlay(&handle);
+                    let _ = open_overlay(&handle, None);
                 });
             } else if menu_args_handled(app, &args) {
                 // 桌面右键菜单转发过来的动作（建格子 / 切换显示 / 设置页）。
@@ -1433,6 +1386,7 @@ pub fn run() {
             pending_update: Mutex::new(None),
             update_status: Mutex::new(UpdateStatus::default()),
             pending_page: Mutex::new(None),
+            overlay_preview: Mutex::new(None),
             tray_menu: Mutex::new(None),
         })
         // 图标直接从磁盘给 WebView：`http://hbicon.localhost/<缓存键>`。
@@ -1493,6 +1447,7 @@ pub fn run() {
             hit_state,
             begin_drag,
             overlay_zones,
+            overlay_rendered,
             show_trigger_overlay,
             running_apps,
             watcher::dismiss_launcher,
@@ -1510,8 +1465,6 @@ pub fn run() {
             keyboard::keyboard_send,
             keyboard::keyboard_send_macro,
             keyboard::keyboard_lock_state,
-            keyboard::keyboard_icon_click,
-            keyboard::keyboard_icon_drag,
             keyboard::keyboard_append_macro,
             file_actions::launcher_open,
             file_actions::launcher_begin_drag,
@@ -1624,7 +1577,10 @@ pub fn run() {
                 }
                 _ => {}
             }
-            build_tray(&handle)?;
+            if let Err(reason) = taskbar::install(&handle) {
+                log::warn!("tray: native registration failed ({reason}), using fallback");
+                build_fallback_tray(&handle)?;
+            }
 
             let enabled = handle.autolaunch().is_enabled().unwrap_or(false);
             {
@@ -1737,6 +1693,11 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(|window, event| {
+            if window.label() == "main" && matches!(event, WindowEvent::ScaleFactorChanged { .. }) {
+                if let Ok(hwnd) = window.hwnd() {
+                    taskbar::set_window_icons(hwnd.0);
+                }
+            }
             if let WindowEvent::DragDrop(drop) = event {
                 // Handle framework fallback events before starting the launcher watcher.
                 if window.label().starts_with(NOTE_LABEL_PREFIX) {
@@ -1999,6 +1960,7 @@ pub fn run() {
                 }
             }
             RunEvent::Exit => {
+                taskbar::remove();
                 // 原生窗口不属于 Tauri；退出前自己收干净，别留下一个常驻线程。
                 native_shutdown();
                 log::info!("quit: Exit");

@@ -29,7 +29,6 @@ import {
   refreshLayout,
   saveConfig,
   setAutostart,
-  showTriggerOverlay,
   takePendingPage,
 } from "./api";
 import type { Config, Snapshot } from "./types";
@@ -625,9 +624,6 @@ export default function App() {
             config={config}
             update={update}
             monitors={snap.monitors}
-            onPreview={() => {
-              void showTriggerOverlay().catch((reason) => setError(String(reason)));
-            }}
           />
         ) : page === "keyboard" ? (
           <KeyboardPage config={config} update={update} snap={snap} />

@@ -296,7 +296,7 @@ export interface MonitorDto {
   y: number;
   w: number;
   h: number;
-  /** 工作区（去掉任务栏），格子几何和触发带都按它算 */
+  /** 工作区（去掉任务栏），用于格子布局。触发区域按整屏计算。 */
   workX: number;
   workY: number;
   workW: number;

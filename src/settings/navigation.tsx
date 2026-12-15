@@ -62,7 +62,7 @@ const entries: Destination[] = [
   { page: "keyboard", title: "显示数字小键盘", keywords: "数字区" },
   { page: "keyboard", title: "组合键方案", keywords: "宏 录制 回放 清空录制 删除方案" },
   { page: "keyboard", title: "呼出快捷键", keywords: "热键" },
-  { page: "gestures", title: "鼠标手势", keywords: "左滑 右滑 前进 后退 方向 触发距离 轨迹" },
+  { page: "gestures", title: "鼠标手势", target: "启用手势", keywords: "左滑 右滑 前进 后退 方向 触发距离 轨迹" },
   { page: "general", title: "开机自动启动", keywords: "自启 开机启动 托盘" },
   { page: "general", title: "显示器", keywords: "布局 刷新" },
   { page: "general", title: "存储", keywords: "空间 清理 缓存 缩略图" },

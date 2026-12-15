@@ -14,8 +14,8 @@ export function GesturePage({ config, update }: { config: Config; update: Update
 
   return (
     <div className="stack">
-      <Card title="鼠标手势">
-        <Row label="启用手势" hint="在快捷面板或桌面格子中，按住鼠标右键左右滑动即可后退或前进。">
+      <Card>
+        <Row label="启用手势" hint="在快捷面板和桌面格子中用手势后退或前进。">
           <Toggle checked={g.enabled} onChange={(value) => set({ enabled: value })} />
         </Row>
         <fieldset className="fieldset" disabled={!g.enabled}>

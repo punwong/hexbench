@@ -56,6 +56,7 @@ pub(super) fn notify(app: &AppHandle, before: &Config, after: &Config) {
     }
     if before.keyboard.enabled != after.keyboard.enabled
         || before.keyboard.floating_icon != after.keyboard.floating_icon
+        || before.ui.theme != after.ui.theme
     {
         restore_keyboard_icon(app);
     }
