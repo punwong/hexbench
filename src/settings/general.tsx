@@ -49,7 +49,7 @@ function SyncCard({ config }: { config: Config }) {
   return (
     <Card title="配置同步（WebDAV）">
       <p className="sub" style={{ marginTop: 0 }}>
-        请使用可信的 HTTPS 地址。服务器会收到认证凭据。同步文件包含用户名、地址、路径和布局，密码字段会清空。
+        请使用可信的 HTTPS 服务器。服务器会用账号和密码验证身份。上传的设置包含用户名、地址、路径和布局，不包含 WebDAV 密码。
       </p>
       <Row label="地址" hint="填写已有的 WebDAV 目录地址。">
         <input aria-label="WebDAV 地址"
@@ -90,7 +90,7 @@ function SyncCard({ config }: { config: Config }) {
           disabled={busy}
           onClick={() => setAsk("push")}
         >
-          上传配置
+          上传本机设置
         </button>
         <button
           type="button"
@@ -98,7 +98,7 @@ function SyncCard({ config }: { config: Config }) {
           disabled={busy}
           onClick={() => setAsk("pull")}
         >
-          拉取配置
+          从云端恢复设置
         </button>
         <button
           type="button"
@@ -106,7 +106,7 @@ function SyncCard({ config }: { config: Config }) {
           disabled={busy}
           onClick={() => run("保存", remember)}
         >
-          保存
+          保存连接设置
         </button>
       </div>
       {status && <p className="sub" role="status" style={{ marginBottom: 0 }}>{status}</p>}
@@ -119,22 +119,22 @@ function SyncCard({ config }: { config: Config }) {
       </div>}
       <ConfirmDialog
         open={ask !== null}
-        title={ask === "pull" ? "用云端配置覆盖本机？" : "用本机配置覆盖云端？"}
-        confirmLabel={ask === "pull" ? "覆盖本机" : "覆盖云端"}
+        title={ask === "pull" ? "用云端设置替换本机设置？" : "用本机设置替换云端设置？"}
+        confirmLabel={ask === "pull" ? "替换本机设置" : "上传并替换"}
         onCancel={() => setAsk(null)}
         onConfirm={() => {
           const mode = ask;
           setAsk(null);
           if (mode === "pull") {
-            void run("拉取", async () => (await remember(), await syncPull()));
+            void run("恢复设置", async () => (await remember(), await syncPull()));
           } else if (mode === "push") {
             void run("上传", async () => (await remember(), await syncPush()));
           }
         }}
       >
         {ask === "pull"
-          ? "云端的设置会写进这台电脑，本机现在的设置会被替换。"
-          : "云端已有的配置会被这台电脑的设置替换。"}
+          ? "云端设置会立即生效。本机的显示器方案、已钉住的便签和同步连接信息会保留。"
+          : "如果云端已有设置，将被本机设置覆盖。不会上传便签正文或文件夹中的文件。"}
       </ConfirmDialog>
     </Card>
   );
@@ -180,7 +180,7 @@ export function GeneralPage({
             {snap.monitors.map((m) => `${m.w}×${m.h}`).join(" + ") || "—"}
           </span>
         </Row>
-        <Row label="刷新显示器布局" hint="连接或断开显示器后，可手动重新检测。">
+        <Row label="刷新显示器布局" hint="屏幕布局会自动更新。显示不正确时，可手动重新检测。">
           <button type="button" className="btn" onClick={onRefresh}>
             刷新
           </button>
@@ -261,7 +261,7 @@ function StorageCard() {
           {busy ? "清理中…" : "清空缓存"}
         </button>
         <span className="row-hint" style={{ margin: 0 }}>
-          {note ?? "删掉不会丢东西，只是下次打开要重新生成"}
+          {note ?? "清理缓存不会删除原文件。下次使用时会按需重新生成缓存。"}
         </span>
       </div>
     </Card>

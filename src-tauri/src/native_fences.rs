@@ -175,7 +175,9 @@ pub(super) fn native_host(app: &AppHandle) -> Option<Arc<hexbench_fence::NativeF
                     dto.moved
                 );
                 let text = if dto.moved > 0 {
-                    format!("已收进 {} 项", dto.moved)
+                    format!("已移动 {} 项，共匹配 {} 项", dto.moved, dto.matched)
+                } else if dto.matched > 0 {
+                    format!("匹配 {} 项，未移动任何项目", dto.matched)
                 } else {
                     "没有可整理的项目".to_string()
                 };

@@ -134,6 +134,12 @@ fn keyboard_visible(window: &tauri::WebviewWindow) -> bool {
         .unwrap_or(false)
 }
 
+pub(super) fn is_visible(app: &AppHandle) -> bool {
+    app.get_webview_window(KEYBOARD_LABEL)
+        .as_ref()
+        .is_some_and(keyboard_visible)
+}
+
 fn hide_keyboard_window(window: &tauri::WebviewWindow) {
     let _ = window.emit("keyboard-hidden", ());
     // 显示走 SW_SHOWNOACTIVATE，tao 不知道键盘已显示。隐藏走同一套原生 API。
@@ -318,8 +324,11 @@ pub(super) fn restore_keyboard_icon(app: &AppHandle) {
 }
 
 #[tauri::command]
-pub(super) fn keyboard_toggle(app: AppHandle) {
-    toggle_keyboard(&app);
+pub(super) fn keyboard_toggle(app: AppHandle, visible: Option<bool>) {
+    // A hotkey may have changed visibility since the settings page last polled.
+    if visible != Some(is_visible(&app)) {
+        toggle_keyboard(&app);
+    }
 }
 
 /// 「关闭」按钮 / Esc：真正关掉键盘；胶囊常驻，点它再展开。

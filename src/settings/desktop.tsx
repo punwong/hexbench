@@ -129,8 +129,10 @@ function FenceRulesEditor({ fence }: { fence: FenceSettings }) {
       setPreview(null);
       setNote(
         result.moved > 0
-          ? `已收进 ${result.moved} 项（匹配 ${result.matched} 项）`
-          : "没有可整理的文件",
+          ? `共 ${result.matched} 项符合规则，已移动 ${result.moved} 项。`
+          : result.matched > 0
+            ? `有 ${result.matched} 项符合规则，未移动任何项目。`
+            : "没有符合规则的项目。",
       );
     } catch (problem) {
       setNote(String(problem));
@@ -142,7 +144,7 @@ function FenceRulesEditor({ fence }: { fence: FenceSettings }) {
   return (
     <div className="rule-editor">
       <p className="sub" style={{ marginTop: 0 }}>
-        符合规则的文件将移入此收纳盒。建议先预览。可在快捷面板中按 Ctrl+Z 逐组撤销。
+        整理会将符合规则的项目移入收纳盒。建议先预览。可在快捷面板中按 Ctrl+Z 逐组撤销。
       </p>
       <Row label="自动整理" hint="来源文件夹发生变化时自动执行规则。关闭后仍可手动整理。">
         <Toggle
@@ -152,7 +154,7 @@ function FenceRulesEditor({ fence }: { fence: FenceSettings }) {
       </Row>
       {draft.length === 0 && (
         <div className="row-hint">
-          添加规则，指定来源文件夹和要整理的文件。
+          添加规则，选择来源文件夹和筛选条件。
         </div>
       )}
       {draft.map((rule, index) => (
@@ -185,11 +187,11 @@ function FenceRulesEditor({ fence }: { fence: FenceSettings }) {
           </div>
           <div className="rule-grid">
             <label>
-              后缀
+              文件扩展名
               <input
                 className="side-input"
                 value={extensions?.index === index ? extensions.text : rule.exts.join(", ")}
-                placeholder="png, jpg（留空不限）"
+                placeholder="如 png, jpg"
                 onChange={event => setExtensions({ index, text: event.target.value })}
                 onBlur={event => {
                   setExtensions(null);
@@ -210,7 +212,7 @@ function FenceRulesEditor({ fence }: { fence: FenceSettings }) {
               />
             </label>
             <label>
-              收进子目录
+              目标子文件夹
               <input
                 className="side-input"
                 value={rule.subdir}
@@ -220,7 +222,7 @@ function FenceRulesEditor({ fence }: { fence: FenceSettings }) {
               />
             </label>
             <label>
-              大于（MB）
+              最小文件大小（MB）
               <input
                 className="side-input"
                 type="number"
@@ -231,7 +233,7 @@ function FenceRulesEditor({ fence }: { fence: FenceSettings }) {
               />
             </label>
             <label>
-              小于（MB）
+              最大文件大小（MB）
               <input
                 className="side-input"
                 type="number"
@@ -242,7 +244,7 @@ function FenceRulesEditor({ fence }: { fence: FenceSettings }) {
               />
             </label>
             <label>
-              早于（天）
+              至少多少天未修改
               <input
                 className="side-input"
                 type="number"
@@ -254,6 +256,14 @@ function FenceRulesEditor({ fence }: { fence: FenceSettings }) {
                 onBlur={() => save(draft)}
               />
             </label>
+          </div>
+          <div className="row-hint">
+            {rule.exts.length
+              ? "只整理指定扩展名的文件。"
+              : rule.sources.length && !rule.nameContains.trim() && !rule.minMb && !rule.maxMb && !rule.olderThanDays
+                ? "未设置筛选条件，来源中的文件和文件夹都可能被移走。"
+                : "未填扩展名时，文件夹也可能被移走。"}
+            大小和天数设为 0 表示不限。
           </div>
           <div className="rule-sources">
             <span className="row-label">来源</span>
@@ -295,18 +305,8 @@ function FenceRulesEditor({ fence }: { fence: FenceSettings }) {
               </button>
             )}
             <button type="button" className="btn" onClick={() => void pickSource(index)}>
-              选文件夹…
+              选择文件夹…
             </button>
-            {rule.sources.length > 0 &&
-              rule.exts.length === 0 &&
-              !rule.nameContains.trim() &&
-              rule.minMb === 0 &&
-              rule.maxMb === 0 &&
-              rule.olderThanDays === 0 && (
-                <span className="row-hint">
-                  没有条件：这些来源里的所有文件都会被收进来
-                </span>
-              )}
           </div>
         </div>
       ))}
@@ -321,7 +321,7 @@ function FenceRulesEditor({ fence }: { fence: FenceSettings }) {
           disabled={busy || draft.length === 0}
           onClick={() => void runPreview()}
         >
-          预览
+          预览结果
         </button>
         <button
           type="button"
@@ -329,7 +329,7 @@ function FenceRulesEditor({ fence }: { fence: FenceSettings }) {
           disabled={busy || draft.length === 0}
           onClick={() => void runNow()}
         >
-          立即整理
+          按规则移入收纳盒
         </button>
       </div>
       {preview && (
@@ -516,6 +516,7 @@ export function DesktopPage({
           <EmptyState
             icon={<LayoutGrid size={22} />}
             title="还没有格子"
+            hint="文件夹格子显示已有文件夹的内容。收纳盒可用来存放文件，并按规则自动整理。"
           />
         ) : (
           <div className="fence-list">
@@ -620,7 +621,7 @@ export function DesktopPage({
           </div>
         )}
         <div className="row-hint" style={{ marginTop: 10 }}>
-          拖动标题栏移动格子，双击折叠。按住 Alt 并滚动滚轮可缩放。
+          拖动标题栏移动格子，双击可折叠或展开。按住 Alt 并滚动鼠标滚轮可缩放。
         </div>
         {error && <div className="row-error">{error}</div>}
         {fences.length >= 8 && (
@@ -650,8 +651,8 @@ export function DesktopPage({
           />
         </Row>
         <Row
-          label="双击桌面全部收起"
-          hint="双击桌面空白处把桌面图标和格子一起收起来，再双击一次恢复；双击图标本身不受影响"
+          label="双击桌面隐藏图标和格子"
+          hint="双击桌面空白处隐藏，再次双击即可恢复。"
         >
           <Toggle
             checked={desktop.hideIconsOnDoubleClick}

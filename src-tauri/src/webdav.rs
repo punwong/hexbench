@@ -26,7 +26,7 @@ fn sync_client(state: &AppState) -> Result<hexbench_core::sync::WebDav, String> 
         return Err("先填写 WebDAV 地址".to_string());
     }
     let password = hexbench_core::sync::open_secret(&sealed)
-        .ok_or_else(|| "保存的密码读不出来，请重新填写".to_string())?;
+        .ok_or_else(|| "无法读取已保存的密码，请重新输入。".to_string())?;
     Ok(hexbench_core::sync::WebDav::new(&url, &username, &password))
 }
 
@@ -106,17 +106,17 @@ pub(super) fn sync_push(state: State<'_, AppState>) -> Result<String, String> {
         shared.config.sync.last_push = now_secs();
     }
     state.persist_current().map_err(|e| e.to_string())?;
-    Ok("已上传".to_string())
+    Ok("已将本机设置上传到云端。".to_string())
 }
 
 #[tauri::command(async)]
 pub(super) fn sync_pull(app: AppHandle, state: State<'_, AppState>) -> Result<String, String> {
     let client = sync_client(state.inner())?;
     let Some(text) = client.get(SYNC_FILE)? else {
-        return Err("远程还没有配置文件，先上传一次".to_string());
+        return Err("云端还没有设置，请先上传本机设置。".to_string());
     };
     let mut remote: Config =
-        serde_json::from_str(&text).map_err(|error| format!("远程文件不是有效配置：{error}"))?;
+        serde_json::from_str(&text).map_err(|error| format!("无法读取云端设置：{error}"))?;
 
     let (before, after) = state.update_settings(move |live| {
         remote.sync = live.sync.clone();
@@ -135,5 +135,5 @@ pub(super) fn sync_pull(app: AppHandle, state: State<'_, AppState>) -> Result<St
         Ok(remote)
     })?;
     config_store::notify(&app, &before, &after);
-    Ok("已拉取并应用".to_string())
+    Ok("已应用云端设置。".to_string())
 }

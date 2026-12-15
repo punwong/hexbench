@@ -135,6 +135,7 @@ pub(super) struct LauncherRoot {
     pub(super) web_enabled: bool,
     /// 设置里的「收藏」开关：关掉就不显示收藏那一栏。
     pub(super) notes_enabled: bool,
+    pub(super) notes_send_enter: bool,
     /// 已经钉在桌面上的笔记 id（面板据此把图钉按钮显示成「已钉」）。
     pub(super) notes_pinned: Vec<String>,
     /// 上次用的视图和排序（快速启动 / 分类这一组）。
@@ -236,6 +237,7 @@ pub(super) async fn launcher_categories(app: AppHandle) -> LauncherRoot {
             sites: Vec::new(),
             web_enabled: false,
             notes_enabled: false,
+            notes_send_enter: false,
             notes_pinned: Vec::new(),
             view: "grid".to_string(),
             sort_key: "name".to_string(),
@@ -299,6 +301,7 @@ fn launcher_root(app: &AppHandle) -> LauncherRoot {
     let pinned_view_set = !shared.config.launcher.pinned_view.is_empty();
     let web_enabled = shared.config.launcher.web_enabled;
     let notes_enabled = shared.config.notes.enabled;
+    let notes_send_enter = shared.config.notes.send_enter;
     let notes_pinned: Vec<String> = shared
         .config
         .notes
@@ -317,6 +320,7 @@ fn launcher_root(app: &AppHandle) -> LauncherRoot {
         sites: sites.clone(),
         web_enabled,
         notes_enabled,
+        notes_send_enter,
         notes_pinned: notes_pinned.clone(),
         view: view.clone(),
         sort_key: sort_key.clone(),
@@ -350,6 +354,7 @@ fn launcher_root(app: &AppHandle) -> LauncherRoot {
         sites,
         web_enabled,
         notes_enabled,
+        notes_send_enter,
         notes_pinned,
         view,
         sort_key,

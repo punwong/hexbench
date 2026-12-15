@@ -97,13 +97,18 @@ export function EdgePage({
       >
         <Row
           label="按屏幕组合自动切换"
-          hint="连接或断开显示器时自动应用对应布局。首次使用的屏幕组合会保存为新方案。"
+          hint="根据当前屏幕组合切换边缘设置和格子布局。遇到新组合时自动创建方案。"
         >
           <Toggle
             checked={profiles.autoSwitch}
             onChange={(value) => update({ profiles: { autoSwitch: value } })}
           />
         </Row>
+        <p className="sub" role="status">
+          {monitors.length
+            ? `当前连接 ${monitors.length} 块屏幕 · ${monitors.map(m => `${m.primary ? "主屏 " : ""}${m.w}×${m.h}`).join(" · ")}`
+            : "正在检测显示器…"}
+        </p>
         {profiles.items.length === 0 ? (
           <EmptyState
             title="还没有方案"
@@ -130,7 +135,7 @@ export function EdgePage({
                     <span className="profile-name">
                       {profile.name}
                       {profile.id === profiles.active && (
-                        <em className="profile-active">当前</em>
+                        <em className="profile-active">已应用</em>
                       )}
                     </span>
                     <span className="profile-summary">{profile.summary}</span>
@@ -157,7 +162,7 @@ export function EdgePage({
                     className="btn danger"
                     onClick={() => removeProfile(profile)}
                   >
-                    删除
+                    删除方案
                   </button>
                 </div>
               </div>
@@ -230,18 +235,18 @@ export function TriggerPage({
               {" "}{Math.round(screen.h * trigger.ratio)} px
             </span>}
             <div className="legend">
-              <span><i className="swatch area" />触发带</span>
+              <span><i className="swatch area" />触发区域</span>
               <span><i className="swatch edge" />可触发边缘</span>
             </div>
             <span className="sub">{monitors.length > 1
-              ? "屏幕拼接处不触发。"
-              : "将鼠标移到加深的边缘即可切换。"}</span>
+              ? "只在标出的外侧边缘切换，屏幕之间不会触发。"
+              : "将鼠标停在标出的边缘即可切换桌面。"}</span>
           </div>
         </div>
       </Card>
 
       <Card title="触发区域">
-        <Row label="垂直位置" hint="选择「上下」和「两侧」即可在屏幕四角触发。">
+        <Row label="触发位置" hint="选择「上下」和「两侧」可在屏幕外侧的四角切换桌面。">
           <Segmented
             value={config.trigger.position}
             options={[
@@ -279,7 +284,7 @@ export function TriggerPage({
       <Card>
         <details className="adv-details">
           <summary>高级选项 · 响应速度与光标</summary>
-          <Row label="触发等待时间" hint="在触发区域停留多久后切换。">
+          <Row label="边缘停留时间" hint="鼠标停在边缘多久后切换桌面。">
             <NumberField
               value={config.trigger.dwellMs}
               min={0}
@@ -289,7 +294,7 @@ export function TriggerPage({
               onChange={(value) => update({ trigger: { dwellMs: value } })}
             />
           </Row>
-          <Row label="重复触发间隔">
+          <Row label="两次切换的最短间隔">
             <NumberField
               value={config.trigger.cooldownMs}
               min={200}
@@ -418,7 +423,7 @@ function AppPicker({
             ))
           )}
         </div>
-        {picking && <p className="sub">现在点一下屏幕上的目标窗口…</p>}
+        {picking && <p className="sub">请点击要排除的应用窗口。</p>}
         {error && <p className="sub">{error}</p>}
         <div className="modal-actions">
           <button
@@ -427,7 +432,7 @@ function AppPicker({
             disabled={picking}
             onClick={() => setPicking(true)}
           >
-            拾取窗口
+            从屏幕选择
           </button>
           <button type="button" className="btn" onClick={onClose}>
             关闭
@@ -462,15 +467,15 @@ export function GuardsPage({
 
   return (
     <div className="stack">
-      <Card title="暂停触发的情形">
-        <Row label="鼠标按键按下时" hint="拖拽、框选、拖窗口都不误触">
+      <Card title="以下情况不切换桌面">
+        <Row label="按住鼠标按键时" hint="避免拖动文件、移动窗口或框选时误触。">
           <Toggle
             checked={config.guard.skipWhenButtonDown}
             onChange={(value) => update({ guard: { skipWhenButtonDown: value } })}
           />
         </Row>
 
-        <Row label="光标在任务栏上" hint="开始按钮、托盘、显示桌面都不触发">
+        <Row label="鼠标停在任务栏上时">
           <Toggle
             checked={config.guard.excludeTaskbar}
             onChange={(value) => update({ guard: { excludeTaskbar: value } })}
@@ -492,11 +497,10 @@ export function GuardsPage({
           </button>
         }
       >
-        {blacklist.length === 0 ? (
-          <p className="sub" style={{ margin: 0 }}>
-            这些程序在前台时不触发，比如远程桌面、全屏游戏、模拟器。
-          </p>
-        ) : (
+        <p className="sub" style={{ marginTop: 0, marginBottom: blacklist.length ? 12 : 0 }}>
+          使用这些应用时，鼠标移到屏幕边缘也不会切换桌面。
+        </p>
+        {blacklist.length > 0 && (
           <div className="chips">
             {blacklist.map((name) => (
               <span className="chip" key={name}>
@@ -517,7 +521,7 @@ export function GuardsPage({
       {picker && (
         <AppPicker
           title="添加应用"
-          hint="点一下加入黑名单，或用「拾取窗口」点屏幕上的程序。"
+          hint="从列表中选择应用，或点击「从屏幕选择」后再点击目标窗口。"
           onPick={(app) => addApp(app.name)}
           onClose={() => setPicker(false)}
         />

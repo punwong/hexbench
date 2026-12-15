@@ -473,13 +473,13 @@ function Keyboard() {
           {recorded.length > 0 && (
             <>
               <button type="button" className="kb-macro" onClick={clearRecorded}>
-                清除
+                清空录制
               </button>
               <button type="button" className="kb-macro kb-send" onClick={sendRecorded}>
-                发送
+                回放
               </button>
               <button type="button" className="kb-macro" onClick={saveRecorded}>
-                保存
+                保存方案
               </button>
             </>
           )}
@@ -489,7 +489,7 @@ function Keyboard() {
                 type="button"
                 key={macro.id}
                 className="kb-macro"
-                title={`发送 ${macroLabel(macro.steps)}`}
+                title={`回放 ${macroLabel(macro.steps)}`}
                 onClick={() => {
                   void invoke("keyboard_send_macro", { steps: macro.steps }).catch(
                     () => undefined,

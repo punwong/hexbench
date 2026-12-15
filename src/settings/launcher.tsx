@@ -113,7 +113,7 @@ export function LauncherPage({
     setClearing(true);
     try {
       const count = await deleteSelectedNotes(selection.folder, chosen);
-      setNotesNote("已移除 " + count + " 条便签，保留了全部附件");
+      setNotesNote("已将 " + count + " 条便签移至回收站，附件已保留。");
     } catch (error) {
       setNotesNote(String(error));
     } finally {
@@ -180,7 +180,7 @@ export function LauncherPage({
             <div className="hotkey-cell">
               <code title={root}>{root || "未选择"}</code>
               <button type="button" className="btn" onClick={() => void chooseRoot()}>
-                选择
+                {root ? "更换文件夹…" : "选择文件夹…"}
               </button>
               <button
                 type="button"
@@ -188,7 +188,7 @@ export function LauncherPage({
                 disabled={!root}
                 onClick={() => setAskClear("root")}
               >
-                移除…
+                解除关联…
               </button>
             </div>
           </Row>
@@ -455,7 +455,7 @@ export function LauncherPage({
         </Card>
       ) : tab === "notes" ? (
         <Card>
-          <Row label="启用便签" hint="在面板左侧显示">
+          <Row label="启用便签" hint="在快捷面板左侧显示便签入口。">
             <Toggle
               checked={config.notes.enabled !== false}
               onChange={(value) => update({ notes: { enabled: value } })}
@@ -463,7 +463,7 @@ export function LauncherPage({
           </Row>
           <Row
             label="保存位置"
-            hint="默认在文档下，也可以放到同步盘"
+            hint="更改位置后会显示新文件夹中的便签，原有文件不会移动。"
           >
             <div className="hotkey-cell">
               <code title={notesPath}>{notesPath || "文档\\HexBench 收藏"}</code>
@@ -472,7 +472,7 @@ export function LauncherPage({
                 className="btn"
                 onClick={() => void chooseNotesFolder()}
               >
-                选择
+                更改位置…
               </button>
               <button
                 type="button"
@@ -481,26 +481,26 @@ export function LauncherPage({
                   void notesOpenFolder().catch((error) => setNotesNote(String(error)))
                 }
               >
-                打开
+                打开文件夹
               </button>
               <button
                 type="button"
                 className="btn"
                 disabled={!config.notes.folder}
-                title="改回默认目录"
+                title="恢复默认保存位置"
                 onClick={() => update({ notes: { folder: "" } })}
               >
-                默认
+                恢复默认位置
               </button>
             </div>
           </Row>
-          <Row label="发送后自动回车" hint="输入文字后按一次回车。在聊天窗口中可能会直接发送消息。">
+          <Row label="输入后自动回车" hint="在文字末尾额外按一次回车。即使关闭，正文中的换行仍会按回车，可能直接发送聊天消息。">
             <Toggle
               checked={config.notes.sendEnter}
               onChange={(value) => update({ notes: { sendEnter: value } })}
             />
           </Row>
-          <Row label="批量删除便签" hint="只移除你勾选的 Markdown 文件。图片和其他附件都会保留">
+          <Row label="批量删除便签" hint="选中的便签文件会移至回收站，图片和其他附件会保留。">
             <button
               type="button"
               className="btn"
@@ -520,13 +520,13 @@ export function LauncherPage({
           <ConfirmDialog
             open={selection !== null}
             title="选择要删除的便签"
-            confirmLabel={chosen.length ? "删除选中的 " + chosen.length + " 项" : "删除所选"}
+            confirmLabel={chosen.length ? "将 " + chosen.length + " 项移至回收站" : "移至回收站"}
             confirmDisabled={!chosen.length || clearing}
             onCancel={() => setSelection(null)}
             onConfirm={() => chosen.length ? void clearNotes() : setSelection(null)}
           >
             <p style={{ overflowWrap: "anywhere" }}>{selection?.folder}</p>
-            可能包含其他软件创建的文件。请逐项核对，附件会保留。
+            列表中可能有其他软件创建的 .md 文件。请核对后再移至回收站。
             <div style={{ maxHeight: "35vh", overflow: "auto", marginTop: 12 }}>
               {!selection?.names.length && "目录中没有便签"}
               {selection?.names.map((id) => (
@@ -565,7 +565,7 @@ export function LauncherPage({
                     update({ launcher: { folders: folders.filter((_, i) => i !== index) } })
                   }
                 >
-                  移除
+                  取消固定
                 </button>
               )}
             />
@@ -589,8 +589,8 @@ export function LauncherPage({
       )}
       <ConfirmDialog
         open={askClear !== null}
-        title={askClear === "root" ? "移除分类目录？" : "取消固定所有文件夹？"}
-        confirmLabel={askClear === "root" ? "移除目录" : "全部取消固定"}
+        title={askClear === "root" ? "解除与分类目录的关联？" : "取消固定所有文件夹？"}
+        confirmLabel={askClear === "root" ? "解除关联" : "全部取消固定"}
         danger={false}
         onCancel={() => setAskClear(null)}
         onConfirm={() => {
@@ -601,7 +601,7 @@ export function LauncherPage({
         }}
       >
         {askClear === "root"
-          ? "面板将移除这些分类并重置排序。磁盘上的文件和文件夹会保留。"
+          ? "面板将清除这些分类及其排序。磁盘上的文件和文件夹会保留。"
           : "仅从面板移除这些入口，磁盘上的文件夹会保留。"}
       </ConfirmDialog>
     </div>

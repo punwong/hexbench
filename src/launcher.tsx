@@ -86,6 +86,7 @@ type LauncherRoot = {
   webEnabled: boolean;
   /** 设置里的「收藏」开关：关掉就不显示收藏那一栏 */
   notesEnabled: boolean;
+  notesSendEnter: boolean;
   /** 已经钉在桌面上的笔记 id */
   notesPinned: string[];
   view: string;
@@ -174,6 +175,7 @@ function Launcher() {
     sites: [],
     webEnabled: false,
     notesEnabled: false,
+    notesSendEnter: false,
     notesPinned: [],
     view: "grid",
     sortKey: "name",
@@ -1476,11 +1478,11 @@ function Launcher() {
       setSendingNote(note.id);
       // 成功后面板会收起、字直接打进原来的窗口，这里不用再提示；
       // 失败时面板已经被叫回来，报清楚原因就行。
-      void invoke("notes_send", { id: note.id })
+      void invoke("notes_send", { id: note.id, sendEnter: root.notesSendEnter })
         .catch((error) => showToast(String(error)))
         .finally(() => setSendingNote(null));
     },
-    [sendingNote, showToast],
+    [root.notesSendEnter, sendingNote, showToast],
   );
 
   const copyNoteText = useCallback(
@@ -2415,7 +2417,7 @@ function Launcher() {
                 打开文件夹
               </button>
               <div className="crumbs">
-                <span className="notes-hint">拖到空白处新建，拖到便签上追加</span>
+                <span className="notes-hint">拖图到空白处新建，拖到便签上添加</span>
               </div>
             </>
           ) : (
@@ -2950,16 +2952,18 @@ function Launcher() {
                       type="button"
                       onClick={() => sendNote(note)}
                       disabled={sendingNote !== null}
-                      title="收起面板，把文字输入到呼出前的窗口"
+                      title={root.notesSendEnter
+                        ? "在上一个窗口输入便签文字并按回车，可能直接发送消息"
+                        : "在上一个窗口输入文字，末尾不额外按回车。正文换行仍会按回车。"}
                     >
-                      {sendingNote === note.id ? "发送中…" : "发送"}
+                      {sendingNote === note.id ? "输入中…" : root.notesSendEnter ? "输入并回车" : "输入文字"}
                     </button>
                     <button
                       type="button"
                       onClick={() => copyNoteText(note)}
                       title="复制便签文字"
                     >
-                      复制
+                      复制文字
                     </button>
                     {note.images.length > 0 && (
                       <button
@@ -2975,7 +2979,7 @@ function Launcher() {
                       className={confirmDelete === note.id ? "danger" : undefined}
                       onClick={() => deleteNote(note)}
                     >
-                      {confirmDelete === note.id ? "确认删除" : "删除"}
+                      {confirmDelete === note.id ? "移至回收站" : "删除"}
                     </button>
                   </div>
                 </article>
@@ -3061,7 +3065,7 @@ function Launcher() {
               <textarea
                 className="note-body"
                 value={noteBody.value}
-                placeholder="写下内容，支持 Markdown 和拖入图片。发送时仅发送文字。"
+                placeholder="写下内容或拖入图片。支持 Markdown。输入到其他窗口时只包含文字。"
                 spellCheck={false}
                 // Esc 交给外面的编辑器处理（关掉正在写的便签）：这里再拦一次，
                 // 光标在正文里时 Esc 就成了哑键。

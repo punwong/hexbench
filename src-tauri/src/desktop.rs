@@ -280,26 +280,6 @@ fn fence_watchdog(_app: &AppHandle, desktop: &DesktopSettings, show_desktop: &mu
     }
 }
 
-/// 显示器拓扑 / 分辨率 / 任务栏高度：变了就按归一化坐标重新落位。
-fn monitor_signature() -> String {
-    let mut monitors = hexbench_core::sys::enumerate_monitors();
-    monitors.sort_by(|a, b| a.device.cmp(&b.device));
-    monitors
-        .iter()
-        .map(|monitor| {
-            format!(
-                "{}:{},{},{}x{}",
-                monitor.device,
-                monitor.work.left,
-                monitor.work.top,
-                monitor.work.width(),
-                monitor.work.height()
-            )
-        })
-        .collect::<Vec<_>>()
-        .join("|")
-}
-
 pub(super) fn spawn_fence_manager(app: AppHandle) {
     thread::spawn(move || {
         let (tx, rx) = std::sync::mpsc::channel::<()>();
@@ -310,24 +290,27 @@ pub(super) fn spawn_fence_manager(app: AppHandle) {
         thread::sleep(Duration::from_millis(900));
         apply_fence_windows(&app);
         let mut signature = fence_signature(&app, &desktop_snapshot(&app));
-        let mut monitors = monitor_signature();
+        // Keep the edge engine in sync even with fences and automatic profiles disabled.
+        let state = app.state::<AppState>();
+        let mut monitors = sample_layout(&state);
         // 启动时也过一遍：第一次跑就把当前这套屏幕记成第一套方案；之后每次启动
         // 如果屏幕组合和「当前方案」对不上，这里会切过去（或为它新建一套）。
-        sync_display_profile(&app, &hexbench_core::sys::enumerate_monitors());
+        if !monitors.is_empty() {
+            sync_display_profile(&app, &monitors);
+        }
         // Win+D 是否还按着：跨轮询保持，不然每一秒都会「重新发现」一次。
         let mut show_desktop = false;
         loop {
             let _ = rx.recv_timeout(Duration::from_millis(1000));
             let desktop = desktop_snapshot(&app);
             let next = fence_signature(&app, &desktop);
-            let next_monitors = monitor_signature();
-            if next != signature || next_monitors != monitors {
-                let monitors_changed = next_monitors != monitors;
+            let next_monitors = sample_layout(&state);
+            let monitors_changed = !next_monitors.is_empty() && next_monitors != monitors;
+            if next != signature || monitors_changed {
                 signature = next;
-                monitors = next_monitors;
                 if monitors_changed {
-                    // 先按屏幕组合切方案，再按（可能刚换过的）配置排格子。
-                    sync_display_profile(&app, &hexbench_core::sys::enumerate_monitors());
+                    monitors = next_monitors;
+                    sync_display_profile(&app, &monitors);
                 }
                 apply_fence_windows(&app);
             }

@@ -131,6 +131,7 @@ function mockSnapshot(): Snapshot {
     enginePhase: hit ? "armed" : "idle",
     accent: null,
     hotkeyError: null,
+    keyboardVisible: false,
   };
 }
 
@@ -191,8 +192,8 @@ export async function setAutostart(enabled: boolean): Promise<void> {
   await invoke("set_autostart", { enabled });
 }
 
-export async function keyboardToggle(): Promise<void> {
-  return invoke("keyboard_toggle");
+export async function setKeyboardVisible(visible: boolean): Promise<void> {
+  return invoke("keyboard_toggle", { visible });
 }
 
 /** 发送一条组合键方案（按顺序发）。 */

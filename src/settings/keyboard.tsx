@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { macroLabel, stepFromEvent } from "../macros";
 import type { Config, Snapshot } from "../types";
-import { keyboardToggle } from "../api";
+import { setKeyboardVisible } from "../api";
 import { Card, Row, Slider, Toggle } from "../components/ui";
 import type { UpdateConfig } from "./changes";
 
@@ -113,8 +113,8 @@ export function KeyboardPage({
       <Card
         title="虚拟键盘"
         action={
-          <button type="button" className="btn" onClick={() => void keyboardToggle()}>
-            切换键盘
+          <button type="button" className="btn" disabled={!keyboard.enabled} onClick={() => void setKeyboardVisible(!snap.keyboardVisible)}>
+            {snap.keyboardVisible ? "收起键盘" : "显示键盘"}
           </button>
         }
       >
@@ -194,7 +194,7 @@ export function KeyboardPage({
       >
         {macros.length === 0 ? (
           <p className="sub" style={{ margin: 0 }}>
-            新建方案并录制常用按键。保存后，点击键盘顶部的方案名称即可发送。
+            新建方案，录制要依次按下的键。点击虚拟键盘顶部的方案名称即可回放。
           </p>
         ) : (
           macros.map((macro) => (
@@ -229,7 +229,7 @@ export function KeyboardPage({
                     )
                   }
                 >
-                  清空
+                  清空录制
                 </button>
                 <button
                   type="button"
@@ -239,7 +239,7 @@ export function KeyboardPage({
                     patchMacros(macros.filter((item) => item.id !== macro.id));
                   }}
                 >
-                  删除
+                  删除方案
                 </button>
               </div>
             </Row>
@@ -247,7 +247,7 @@ export function KeyboardPage({
         )}
         {recordingId && (
           <p className="sub" style={{ margin: 0 }}>
-            正在录制。请按下组合键，完成后选择「停止录制」。
+            按下要录制的键，完成后点击「停止录制」。
           </p>
         )}
       </Card>

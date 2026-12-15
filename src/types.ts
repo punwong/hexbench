@@ -337,6 +337,7 @@ export interface Stats {
 }
 
 export interface Snapshot {
+  keyboardVisible: boolean;
   config: Config;
   monitors: MonitorDto[];
   regions: RegionDto[];

@@ -163,7 +163,10 @@ pub(super) fn profile_capture(
     name: Option<String>,
     app: AppHandle,
 ) -> Result<hexbench_core::config::DisplayProfile, String> {
-    let monitors = hexbench_core::sys::enumerate_monitors();
+    let monitors = sample_layout(&app.state::<AppState>());
+    if monitors.is_empty() {
+        return Err("暂时无法读取显示器布局，请稍后重试。".into());
+    }
     let signature = hexbench_core::config::display_signature(&monitors);
     let summary = hexbench_core::config::display_summary(&monitors);
     let profile = capture_display_profile(&app, &signature, &summary, name);

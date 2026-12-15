@@ -129,6 +129,7 @@ struct PointDto {
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Snapshot {
+    keyboard_visible: bool,
     config: Option<Config>,
     monitors: Vec<MonitorDto>,
     regions: Vec<RegionDto>,
@@ -162,7 +163,7 @@ struct Shared {
     engine_phase: String,
     accent: Option<String>,
     hotkey_error: Option<String>,
-    refresh_requested: bool,
+    pending_monitors: Option<Vec<Monitor>>,
 }
 
 impl Shared {
@@ -186,7 +187,7 @@ impl Shared {
             desktop_count: None,
             accent: None,
             hotkey_error: None,
-            refresh_requested: false,
+            pending_monitors: None,
         }
     }
 }
@@ -285,12 +286,14 @@ fn diagnostics(app: AppHandle, state: State<'_, AppState>) -> String {
 }
 
 #[tauri::command]
-fn snapshot(state: State<'_, AppState>, runtime_only: Option<bool>) -> Snapshot {
+fn snapshot(app: AppHandle, state: State<'_, AppState>, runtime_only: Option<bool>) -> Snapshot {
+    let keyboard_visible = keyboard::is_visible(&app);
     let shared = state
         .shared
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     Snapshot {
+        keyboard_visible,
         config: (!runtime_only.unwrap_or(false)).then(|| {
             let mut view = shared.config.clone();
             view.legacy_phrases = None;
@@ -510,13 +513,20 @@ fn toggle_pause(app: &AppHandle) {
     sync_tray_checks(app);
 }
 
+// Only the most recent sample matters. Never enumerate displays under the engine lock.
+fn sample_layout(state: &AppState) -> Vec<Monitor> {
+    let mut monitors = hexbench_core::sys::enumerate_monitors();
+    if !monitors.is_empty() {
+        hexbench_core::sort_monitors(&mut monitors);
+        let mut shared = state.shared.lock().unwrap_or_else(|e| e.into_inner());
+        shared.pending_monitors = Some(monitors.clone());
+    }
+    monitors
+}
+
 #[tauri::command]
 fn refresh_layout(state: State<'_, AppState>) {
-    state
-        .shared
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .refresh_requested = true;
+    sample_layout(&state);
 }
 
 #[tauri::command]
@@ -1173,13 +1183,12 @@ fn spawn_engine(shared: Arc<Mutex<Shared>>) {
 
         loop {
             tick_count += 1;
-            let (desired, paused, poll_ms) = {
+            let (desired, layout, paused, poll_ms) = {
                 let mut state = shared.lock().unwrap_or_else(|e| e.into_inner());
-                let refresh = std::mem::take(&mut state.refresh_requested);
+                let layout = state.pending_monitors.take();
                 let live = &state.config;
                 let current = engine.config();
-                let changed = refresh
-                    || live.enabled != current.enabled
+                let changed = live.enabled != current.enabled
                     || live.trigger != current.trigger
                     || live.guard != current.guard;
                 let desired = changed.then(|| Config {
@@ -1188,10 +1197,18 @@ fn spawn_engine(shared: Arc<Mutex<Shared>>) {
                     guard: live.guard.clone(),
                     ..Config::default()
                 });
-                (desired, state.paused, live.trigger.poll_ms)
+                (desired, layout, state.paused, live.trigger.poll_ms)
             };
             if let Some(next) = desired {
                 engine.set_config(next);
+            }
+
+            if layout.is_some_and(|monitors| engine.update_monitors(monitors)) {
+                log::info!(
+                    "edge: layout changed: {} ({} regions)",
+                    hexbench_core::config::display_summary(engine.monitors()),
+                    engine.regions().len()
+                );
             }
 
             let tick = if paused {

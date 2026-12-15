@@ -66,15 +66,27 @@ impl Engine {
 
     /// Re-read the monitor layout. Call after `WM_DISPLAYCHANGE`.
     pub fn refresh(&mut self) {
-        self.monitors = sys::enumerate_monitors();
-        sort_monitors(&mut self.monitors);
-        self.trigger_regions = regions(&self.monitors, &self.config.geometry());
+        self.update_monitors(sys::enumerate_monitors());
     }
 
-    /// Apply a new configuration (from the UI) and recompute the regions.
+    /// Use the same display sample as the profile manager. Windows can briefly
+    /// return no displays while a streaming session is handing back the desktop.
+    pub fn update_monitors(&mut self, mut monitors: Vec<Monitor>) -> bool {
+        sort_monitors(&mut monitors);
+        if monitors.is_empty() || monitors == self.monitors {
+            return false;
+        }
+        self.monitors = monitors;
+        self.trigger_regions = regions(&self.monitors, &self.config.geometry());
+        // A dwell started on the old desktop must never fire on the new one.
+        self.reset();
+        true
+    }
+
+    /// Recompute against the current layout without sampling Windows again.
     pub fn set_config(&mut self, config: Config) {
         self.config = config;
-        self.refresh();
+        self.trigger_regions = regions(&self.monitors, &self.config.geometry());
     }
 
     /// Dry run: report hits but never send the shortcut (used by the CLI).
@@ -245,4 +257,43 @@ impl Engine {
 /// Small helper for the CLI: a monitor's rect for logging.
 pub fn monitor_rect(engine: &Engine, index: usize) -> Option<Rect> {
     engine.monitors().get(index).map(|m| m.rect)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn display(rect: Rect, primary: bool) -> Monitor {
+        Monitor { rect, work: rect, primary, device: String::new() }
+    }
+
+    #[test]
+    fn streaming_to_extended_desktop_replaces_hits_without_a_config_change() {
+        let mut config = Config::default();
+        config.trigger.ratio = 0.12;
+        let mut engine = Engine::new(config, true);
+        let stream = display(Rect::new(0, 0, 2560, 1600), true);
+        let main = display(Rect::new(0, 0, 3440, 1440), true);
+        let left = display(Rect::new(-1080, -232, 0, 1688), false);
+        engine.update_monitors(vec![stream.clone()]);
+        let hit = engine.hit_at(2559, 1550).unwrap();
+        engine.machine.step(Some(hit), 10, engine.timing());
+        assert_eq!(engine.phase(), "armed");
+        assert!(engine.update_monitors(vec![left.clone(), main.clone()]));
+        assert_eq!(engine.phase(), "idle");
+        assert_eq!(engine.hit_at(-1080, 1550).unwrap().monitor, 1);
+        assert_eq!(engine.hit_at(3439, 1400).unwrap().monitor, 0);
+        assert!(engine.hit_at(2559, 1550).is_none());
+        assert!(engine.hit_at(0, 1400).is_none());
+        assert!(engine.hit_at(-1, 1500).is_none());
+        let hit = engine.hit_at(3439, 1400).unwrap();
+        engine.machine.step(Some(hit), 20, engine.timing());
+        assert!(!engine.update_monitors(vec![main, left]));
+        assert_eq!(engine.phase(), "armed");
+        assert!(!engine.update_monitors(Vec::new()));
+        assert_eq!(engine.monitors().len(), 2);
+        assert!(engine.update_monitors(vec![stream]));
+        assert!(engine.hit_at(-1080, 1550).is_none());
+        assert!(engine.hit_at(2559, 1550).is_some());
+    }
 }

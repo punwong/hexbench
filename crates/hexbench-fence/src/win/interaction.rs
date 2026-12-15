@@ -70,7 +70,7 @@ fn show_fence_menu(hwnd: HWND, fence: &FenceWindow, x: i32, y: i32) -> u32 {
         if fence.is_bucket {
             item(MENU_OPEN, "打开收纳目录");
             if fence.rule_count > 0 {
-                item(MENU_RUN_RULES, "立即整理");
+                item(MENU_RUN_RULES, "按规则移入收纳盒");
             }
         } else {
             item(MENU_CHANGE_FOLDER, "更换文件夹…");

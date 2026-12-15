@@ -15,7 +15,7 @@ export function GesturePage({ config, update }: { config: Config; update: Update
   return (
     <div className="stack">
       <Card title="鼠标手势">
-        <Row label="启用手势">
+        <Row label="启用手势" hint="在快捷面板或桌面格子中，按住鼠标右键左右滑动即可后退或前进。">
           <Toggle checked={g.enabled} onChange={(value) => set({ enabled: value })} />
         </Row>
         <fieldset className="fieldset" disabled={!g.enabled}>
@@ -29,7 +29,7 @@ export function GesturePage({ config, update }: { config: Config; update: Update
             onChange={(value) => set({ invertDirection: value === "leftForward" })}
           />
         </Row>
-        <Row label="触发距离" hint="横向滑动超过这个距离才执行">
+        <Row label="触发距离" hint="横向滑动达到这个距离后生效。">
           <Slider
             value={g.triggerDistance}
             min={20}

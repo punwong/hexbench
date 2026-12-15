@@ -929,23 +929,30 @@ pub(super) fn note_rolled(window: tauri::WebviewWindow, app: AppHandle) -> bool 
 /// 面板重新叫回来，并给一句人话，而不是让用户对着空输入框发呆。
 #[tauri::command]
 
-pub(super) async fn notes_send(id: String, app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
-    let (root, send_enter) = {
+pub(super) async fn notes_send(
+    id: String,
+    send_enter: bool,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    let root = {
         let shared = state
             .shared
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        (
-            hexbench_core::notes::resolve_root(&shared.config.notes.folder)?,
-            shared.config.notes.send_enter,
-        )
+        // A settings change can race the launcher reload. Never press Enter
+        // when the user clicked the plain text button (or just turned it off).
+        if shared.config.notes.send_enter != send_enter {
+            return Err("自动回车设置刚刚更改，请确认按钮后重试。".into());
+        }
+        hexbench_core::notes::resolve_root(&shared.config.notes.folder)?
     };
     let handle = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let note = hexbench_core::notes::read(&root, &id)?;
         let text = hexbench_core::notes::send_text(&note.body);
         if text.is_empty() {
-            return Err("这条便签没有可发送的文字".to_string());
+            return Err("这条便签没有可输入的文字".to_string());
         }
         let target = LAUNCHER_RETURN
             .lock()
@@ -971,11 +978,11 @@ pub(super) async fn notes_send(id: String, app: AppHandle, state: State<'_, AppS
         }
         if !hexbench_core::sys::type_text(&text) {
             reshow_launcher(&handle);
-            return Err("发送失败：目标程序可能以管理员权限运行".to_string());
+            return Err("无法输入文字，目标程序可能以管理员权限运行。".to_string());
         }
         if send_enter && !hexbench_core::sys::press_enter() {
             reshow_launcher(&handle);
-            return Err("文字已输入，但回车没有发出去".to_string());
+            return Err("文字已输入，但未能按下回车。".to_string());
         }
         log::info!("notes: sent {} char(s) to {target}", text.chars().count());
         Ok(())

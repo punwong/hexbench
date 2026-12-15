@@ -205,15 +205,15 @@ export function AboutPage({
           <dl className="kv">
             <dt>引擎状态</dt>
             <dd>{PHASE_LABEL[snap.enginePhase] ?? snap.enginePhase}</dd>
-            <dt>当前命中</dt>
+            <dt>鼠标所在的触发区</dt>
             <dd>{snap.hit ? `${snap.hit.side === "left" ? "左" : "右"}边缘 · 第 ${snap.hit.monitor + 1} 块屏` : "无"}</dd>
-            <dt>防误触拦截</dt>
+            <dt>暂停切换的原因</dt>
             <dd>{GUARD_LABEL[snap.guard ?? ""] ?? (snap.guard ?? "无")}</dd>
-            <dt>轮询次数</dt>
+            <dt>检测次数</dt>
             <dd>{snap.stats.ticks}</dd>
             <dt>触发次数</dt>
             <dd>{snap.stats.fires}</dd>
-            <dt>发送失败</dt>
+            <dt>快捷键发送失败次数</dt>
             <dd>{snap.stats.failures}</dd>
           </dl>
           <div className="adv-actions">
