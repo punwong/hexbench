@@ -2,7 +2,7 @@
 mod paint;
 
 use crate::{AppHandle, AppState, native_fences::ui_uses_dark_theme};
-use hexbench_core::sys;
+use hexbench_core::{model::Rect, sys};
 use std::cell::{Cell, OnceCell};
 use std::ptr::{null, null_mut};
 use tauri::Manager;
@@ -22,6 +22,15 @@ thread_local! {
 }
 
 const DRAG_TIMER: usize = 1;
+const TASKBAR_TIMER: usize = 2;
+
+fn clamp_position(bounds: Rect, (x, y): (i32, i32), width: i32, height: i32) -> (i32, i32) {
+    (
+        x.clamp(bounds.left, (bounds.right - width).max(bounds.left)),
+        y.clamp(bounds.top, (bounds.bottom - height).max(bounds.top)),
+    )
+}
+
 #[derive(Clone, Copy)]
 struct Press {
     start: (i32, i32),
@@ -45,6 +54,7 @@ pub(super) fn sync(app: &AppHandle) {
             if !settings.enabled || !settings.floating_icon {
                 if let Some(icon) = slot.get() {
                     icon.cancel();
+                    unsafe { KillTimer(icon.hwnd, TASKBAR_TIMER) };
                     icon.hover.set(false);
                     sys::hide_window(icon.hwnd as isize);
                 }
@@ -138,12 +148,12 @@ impl Capsule {
         unsafe {
             SetWindowPos(
                 self.hwnd,
-                null_mut(),
+                HWND_TOPMOST,
                 x,
                 y,
                 0,
                 0,
-                SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+                SWP_NOSIZE | SWP_NOACTIVATE,
             );
         }
     }
@@ -159,18 +169,84 @@ impl Capsule {
         // Move before reading DPI so a saved position on a secondary monitor uses its scale.
         self.move_to(x, y);
         self.render();
-        if let Some((left, top, right, bottom)) = sys::work_area_at(x, y) {
+        if let Some(monitor) = sys::monitor_at(x, y) {
             let r = self.rect();
-            let max_x = (right - (r.right - r.left)).max(left);
-            let max_y = (bottom - (r.bottom - r.top)).max(top);
+            let (w, h) = (r.right - r.left, r.bottom - r.top);
+            // Only the initial placement avoids the taskbar. An explicit user
+            // position can use the whole monitor, including secondary taskbars.
             let (x, y) = if restore {
-                saved
+                clamp_position(monitor.rect, saved, w, h)
             } else {
-                (max_x - 12, max_y - 12)
+                let work = monitor.work;
+                clamp_position(work, (work.right - w - 12, work.bottom - h - 12), w, h)
             };
-            self.move_to(x.clamp(left, max_x), y.clamp(top, max_y));
+            self.move_to(x, y);
         }
         sys::show_window_no_activate(self.hwnd as isize);
+        self.watch_taskbar();
+    }
+
+    // Explorer can reorder its own topmost window after a click or auto-show.
+    // Only monitor the edge strip, never the entire desktop.
+    fn watch_taskbar(&self) {
+        unsafe { KillTimer(self.hwnd, TASKBAR_TIMER) };
+        if !sys::window_visible(self.hwnd as isize) || self.press.get().is_some() {
+            return;
+        }
+        let r = self.rect();
+        let Some(m) = sys::monitor_at((r.left + r.right) / 2, (r.top + r.bottom) / 2) else {
+            return;
+        };
+        // A fixed taskbar reserves its exact strip. Auto-hide can reserve
+        // just a couple of pixels, so allow for the bar sliding into view.
+        let margin =
+            if m.rect.width() - m.work.width() <= 4 && m.rect.height() - m.work.height() <= 4 {
+                2 * (r.bottom - r.top)
+            } else {
+                0
+            };
+        if r.left < m.work.left + margin
+            || r.top < m.work.top + margin
+            || r.right > m.work.right - margin
+            || r.bottom > m.work.bottom - margin
+        {
+            unsafe { SetTimer(self.hwnd, TASKBAR_TIMER, 250, None) };
+        }
+    }
+
+    fn check_taskbar(&self) {
+        if !sys::window_visible(self.hwnd as isize) || self.press.get().is_some() {
+            return;
+        }
+        let r = self.rect();
+        let (x, y) = ((r.left + r.right) / 2, (r.top + r.bottom) / 2);
+        // Sample inside the opaque cross, including partial overlap. Leave
+        // menus, notifications and other topmost applications alone.
+        let points = [
+            (x, y),
+            (x, r.bottom - 1),
+            (x, r.top),
+            (r.left, y),
+            (r.right - 1, y),
+        ];
+        if points.iter().any(|&(px, py)| {
+            matches!(
+                sys::top_class_at(px, py).as_deref(),
+                Some("Shell_TrayWnd" | "Shell_SecondaryTrayWnd")
+            )
+        }) {
+            unsafe {
+                SetWindowPos(
+                    self.hwnd,
+                    HWND_TOPMOST,
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                );
+            }
+        }
     }
 
     fn cancel(&self) {
@@ -188,7 +264,7 @@ impl Capsule {
             moved: false,
         }));
         // Non-activating windows cannot rely on receiving mouse-up outside the
-        // window. Poll only during a press, never while idle.
+        // window. Poll the button only during a press.
         if unsafe { SetTimer(self.hwnd, DRAG_TIMER, 12, None) } == 0 {
             self.cancel();
             return;
@@ -205,13 +281,18 @@ impl Capsule {
         if press.moved || dx.abs() + dy.abs() > 3 {
             press.moved = true;
             self.press.set(Some(press));
-            self.move_to(press.origin.0 + dx, press.origin.1 + dy);
+            let target = (press.origin.0 + dx, press.origin.1 + dy);
+            let r = self.rect();
+            if target != (r.left, r.top) {
+                self.move_to(target.0, target.1);
+            }
         }
         if !released && sys::left_button_down() {
             return;
         }
         self.cancel();
         self.render();
+        self.watch_taskbar();
         let r = self.rect();
         if press.moved {
             let state = self.app.state::<AppState>();
@@ -253,12 +334,22 @@ impl Capsule {
             WM_LBUTTONDOWN => self.start(),
             WM_LBUTTONUP => self.track(true),
             WM_TIMER if wp == DRAG_TIMER => self.track(false),
+            WM_TIMER if wp == TASKBAR_TIMER => self.check_taskbar(),
             WM_CANCELMODE => {
                 self.cancel();
                 self.render();
+                self.watch_taskbar();
             }
-            WM_DPICHANGED => self.render(),
+            WM_DPICHANGED => {
+                self.render();
+                self.watch_taskbar();
+            }
+            WM_DISPLAYCHANGE => {
+                self.watch_taskbar();
+                return None;
+            }
             WM_SETTINGCHANGE | WM_THEMECHANGED => {
+                self.watch_taskbar();
                 let dark = ui_uses_dark_theme(&self.app);
                 if self.dark.replace(dark) != dark {
                     self.render();
