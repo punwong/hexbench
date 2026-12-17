@@ -402,7 +402,7 @@ fn shell_provides_icons_and_thumbnails() {
     // 缩略图依赖 Shell 的缩略图处理器，取不到时会退化成图标（面板本身也这么兜底），
     // 所以这里只记录、不判失败。
     let image = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../docs/assets/launcher-files.png");
+        .join("../../src-tauri/icons/128x128.png");
     if image.exists() {
         // 先探一下系统缩略图缓存：命中就直接返回，没命中也不该报错。
         match shell_ops::thumbnail_cached_rgba(&image, 128) {
