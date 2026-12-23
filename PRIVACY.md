@@ -4,7 +4,7 @@
 
 ## English
 
-**Effective December 15, 2026** · This policy covers the HexBench desktop app for Windows published by [punwong](https://github.com/punwong), including the WinGet submission for v0.1.3 and the features available in v0.15.1.
+**Effective December 15, 2026** · This policy covers the HexBench desktop app for Windows published by [punwong](https://github.com/punwong), including the WinGet submission for v0.1.3 and the features available in v0.15.2.
 
 HexBench works without a HexBench account. The app does not send usage analytics, advertising identifiers or automatic crash reports to the developer. It does make network requests for updates and for the features described below.
 
@@ -39,7 +39,7 @@ For privacy questions, [contact the maintainer on GitHub](https://github.com/pun
 
 ## 中文
 
-**生效日期为 2026 年 12 月 15 日**。本政策适用于 [punwong](https://github.com/punwong) 发布的 Windows 桌面应用 HexBench，涵盖提交至 WinGet 的 v0.1.3 和 v0.15.1 提供的功能。
+**生效日期为 2026 年 12 月 15 日**。本政策适用于 [punwong](https://github.com/punwong) 发布的 Windows 桌面应用 HexBench，涵盖提交至 WinGet 的 v0.1.3 和 v0.15.2 提供的功能。
 
 使用 HexBench 无需注册账号。应用不会向开发者发送使用情况分析数据、广告标识符或自动崩溃报告。检查更新和使用下列联网功能时，应用会发出网络请求。
 
