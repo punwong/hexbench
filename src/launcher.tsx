@@ -3,6 +3,7 @@ import { appendImages } from "./notes/attachments";
 import "./shell";
 import { isInside, parentOf, folderOf } from "./launcher/paths";
 import { PREVIEW_WARM, useLauncherIcons } from "./launcher/useLauncherIcons";
+import { cleanRenameDraft, isImeKey, renameSelection } from "./launcher/rename";
 import { streamDirectory } from "./launcher/streamDirectory";
 
 import React, {
@@ -377,8 +378,23 @@ function Launcher() {
 
   const hoverArmed = useRef(false);
   const [editing, setEditing] = useState<{ path: string; name: string } | null>(null);
+  const editingPathRef = useRef<string | null>(null);
+  const renameIsDirRef = useRef(false);
+  const [renaming, setRenaming] = useState(false);
+  const renameBusyRef = useRef(false);
   const skipCommit = useRef(false);
+  const composingRef = useRef(false);
+  const [renameFocusTick, setRenameFocusTick] = useState(0);
   const renameInputRef = useRef<HTMLTextAreaElement | null>(null);
+
+  const beginRename = useCallback((path: string, name: string, isDir = false) => {
+    editingPathRef.current = path;
+    renameIsDirRef.current = isDir;
+    composingRef.current = false;
+    skipCommit.current = false;
+    setRenaming(renameBusyRef.current);
+    setEditing({ path, name });
+  }, []);
 
   // 拖放回调是在挂载时注册的，读不到最新状态，用 ref 兜住。
   const shownRef = useRef<LauncherItem[]>([]);
@@ -816,8 +832,8 @@ function Launcher() {
     bind<string>("launcher-rename", (event) => {
       const path = event.payload;
       const name = path.split(/[\\/]/).pop() ?? "";
-      skipCommit.current = false;
-      setEditing({ path, name });
+      const isDir = shownRef.current.find((item) => item.path === path)?.isDir ?? false;
+      beginRename(path, name, isDir);
     });
     // 后端呼出时会连发两次（摆好窗口一次、网页窗口也摆好再一次）。这里只认
     // 紧挨着的那一次：两次都跑就是整份重读两遍，还会连着还原两次位置。
@@ -858,7 +874,7 @@ function Launcher() {
       disposed = true;
       disposers.forEach((fn) => fn());
     };
-  }, [reload, restore]);
+  }, [beginRename, reload, restore]);
 
   // 侧边栏右键菜单贴在光标处，靠近下边缘 / 右边缘时往里挪，别被面板裁掉。
   useLayoutEffect(() => {
@@ -886,24 +902,6 @@ function Launcher() {
   // 「正在编辑搜索词」是两回事：点过条目 / 按方向键选文件之后，Delete 和
   // Ctrl+C 之类的快捷键该作用在文件上；点回搜索框或开始打字才回到编辑文字。
   const inputEditingRef = useRef(true);
-  // 改名框出现时聚焦并选中主名（扩展名不选）。放在 effect 里而不是 ref 回调里：
-  // ref 回调每次渲染都会重新执行，那样每敲一个字都会重新全选。
-  useEffect(() => {
-    if (!editing) return;
-    const focus = () => {
-      const node = renameInputRef.current;
-      if (!node) return;
-      node.focus();
-      const dot = node.value.lastIndexOf(".");
-      const end = dot > 0 ? dot : node.value.length;
-      node.setSelectionRange(0, end);
-    };
-    focus();
-    // 原生菜单关掉之后窗口的键盘焦点是异步回来的，多补几次。
-    const timers = [60, 160, 320].map((delay) => window.setTimeout(focus, delay));
-    return () => timers.forEach((timer) => window.clearTimeout(timer));
-  }, [editing?.path]);
-
   // 每次呼出都能直接打字。
   useEffect(() => {
     let disposed = false;
@@ -1174,6 +1172,55 @@ function Launcher() {
   const filtered = searched ?? items;
 
   const shown = useMemo(() => sortItems(filtered, sort, usage), [filtered, sort, usage]);
+  const editingIsDir = editing
+    ? shown.find((item) => item.path === editing.path)?.isDir
+    : undefined;
+
+  // 改名框出现时聚焦并选中主名（扩展名不选）。只在第一次真正拿到焦点时设置选区，
+  // 之后的刷新、重渲染和延迟补焦都不能再动用户刚拖出来或输入后的光标。
+  useEffect(() => {
+    if (!editing?.path || editingIsDir === undefined) return;
+    renameIsDirRef.current = editingIsDir;
+    let alive = true;
+    let timers: number[] = [];
+    const stop = () => {
+      timers.forEach((timer) => window.clearTimeout(timer));
+      timers = [];
+      window.removeEventListener("focus", onWindowFocus);
+    };
+    const attempt = (select: boolean) => {
+      if (!alive) return true;
+      const node = renameInputRef.current;
+      if (!node) return false;
+      const alreadyFocused = document.activeElement === node;
+      if (!alreadyFocused) {
+        node.focus({ preventScroll: true });
+        if (document.activeElement !== node) return false;
+      } else if (!select) {
+        // 用户已经点进输入框并自己定位时，补焦流程只停手，不改选区。
+        return true;
+      }
+      const selection = renameSelection(node.value, renameIsDirRef.current);
+      node.setSelectionRange(selection.start, selection.end);
+      return true;
+    };
+    const onWindowFocus = () => {
+      if (attempt(false)) stop();
+    };
+    if (attempt(true)) return;
+    window.addEventListener("focus", onWindowFocus);
+    // 原生右键菜单关闭后窗口焦点可能稍后才回来；只在还没聚焦时重试，
+    // 一旦输入框拿到焦点就立刻停止。
+    timers = [60, 160, 320].map((delay) =>
+      window.setTimeout(() => {
+        if (attempt(false)) stop();
+      }, delay),
+    );
+    return () => {
+      alive = false;
+      stop();
+    };
+  }, [editing?.path, editingIsDir, renameFocusTick]);
 
   // 搜索会换掉列表里看得见的条目：把已经不在结果里的选中项剔掉。否则接着按
   // Delete / Ctrl+C，会把屏幕上根本没显示的文件也一起带上。
@@ -1815,12 +1862,27 @@ function Launcher() {
   }, [showToast]);
   const commitRename = useCallback(
     async (item: LauncherItem) => {
-      const draft = (editing?.name ?? "").replace(/[\r\n]+/g, " ").trim();
-      setEditing(null);
-      requestAnimationFrame(() => inputRef.current?.focus());
-      if (!draft || draft === item.name) return;
+      if (renameBusyRef.current || editing?.path !== item.path) return;
+      const draft = cleanRenameDraft(renameInputRef.current?.value ?? editing.name);
+      if (!draft || draft === item.name) {
+        editingPathRef.current = null;
+        skipCommit.current = true;
+        setEditing(null);
+        requestAnimationFrame(() => inputRef.current?.focus());
+        return;
+      }
+      renameBusyRef.current = true;
+      composingRef.current = false;
+      skipCommit.current = true;
+      setRenaming(true);
       try {
         await invoke("launcher_rename", { path: item.path, name: draft });
+        if (editingPathRef.current === item.path) {
+          editingPathRef.current = null;
+          skipCommit.current = true;
+          setEditing(null);
+          requestAnimationFrame(() => inputRef.current?.focus());
+        }
         // 名字变了，选中集合里还是旧路径：留着的话下一次 Delete / 复制会落空。
         setPicked((previous) => {
           if (!previous.has(item.path)) return previous;
@@ -1829,8 +1891,17 @@ function Launcher() {
           return next;
         });
       } catch (error) {
+        if (!editingPathRef.current || editingPathRef.current === item.path) {
+          skipCommit.current = false;
+          composingRef.current = false;
+          editingPathRef.current = item.path;
+          setEditing((current) => current ?? { path: item.path, name: draft });
+          setRenameFocusTick((tick) => tick + 1);
+        }
         showToast(String(error));
       } finally {
+        renameBusyRef.current = false;
+        setRenaming(false);
         void refreshAll();
       }
     },
@@ -1838,6 +1909,9 @@ function Launcher() {
   );
 
   const cancelRename = useCallback(() => {
+    if (renameBusyRef.current) return;
+    editingPathRef.current = null;
+    composingRef.current = false;
     skipCommit.current = true;
     setEditing(null);
     requestAnimationFrame(() => inputRef.current?.focus());
@@ -2116,7 +2190,7 @@ function Launcher() {
 
   const onRootKeyDown = (event: React.KeyboardEvent) => {
     // 输入法组字中的按键交给输入法，别拿它去关面板 / 退层。
-    if (event.nativeEvent.isComposing) return;
+    if (isImeKey(composingRef.current, event.nativeEvent)) return;
     // 删除 / 复制 / 剪切 / 粘贴都在这里统一处理；根节点自己不再各写一份，
     // 否则同一次按键会走两遍。
     if (fileShortcuts(event)) return;
@@ -2771,8 +2845,7 @@ function Launcher() {
                   .then((choice) => {
                     if (narrowed) showToast("右键菜单只作用于同一文件夹里的条目");
                     if (choice === "rename") {
-                      skipCommit.current = false;
-                      setEditing({ path: item.path, name: item.name });
+                      beginRename(item.path, item.name, item.isDir);
                     } else if (choice === "deleted") {
                       void refreshAll();
                     }
@@ -2822,20 +2895,26 @@ function Launcher() {
                   value={editing.name}
                   ref={renameInputRef}
                   spellCheck={false}
+                  readOnly={renaming}
+                  aria-label={`重命名 ${item.name}`}
+                  onCompositionStart={() => {
+                    composingRef.current = true;
+                  }}
+                  onCompositionEnd={() => {
+                    composingRef.current = false;
+                  }}
                   onChange={(event) =>
                     setEditing({ path: item.path, name: event.target.value })
                   }
                   onKeyDown={(event) => {
-                    if (event.nativeEvent.isComposing) return;
-                    if (event.key === "Enter") {
+                    if (isImeKey(composingRef.current, event.nativeEvent)) return;
+                    if (event.key === "Enter" || event.key === "Escape") {
                       // 文件名不能换行：回车就是确认。
                       event.preventDefault();
                       event.stopPropagation();
-                      void commitRename(item);
-                    } else if (event.key === "Escape") {
-                      event.preventDefault();
-                      event.stopPropagation();
-                      cancelRename();
+                      if (renaming) return;
+                      if (event.key === "Enter") void commitRename(item);
+                      else cancelRename();
                     }
                   }}
                   onBlur={(event) => {
@@ -2843,15 +2922,20 @@ function Launcher() {
                       skipCommit.current = false;
                       return;
                     }
+                    if (renaming) return;
                     // 焦点只是在这块格子里移动（比如点了一下文字）就别急着提交。
                     const next = event.relatedTarget as HTMLElement | null;
                     const box = next?.closest<HTMLElement>("[data-index]");
                     if (box?.dataset.index === String(index)) {
                       return;
                     }
+                    if (composingRef.current) {
+                      return;
+                    }
                     void commitRename(item);
                   }}
                   onClick={(event) => event.stopPropagation()}
+                  onContextMenu={(event) => event.stopPropagation()}
                   onPointerDown={(event) => event.stopPropagation()}
                   onDoubleClick={(event) => event.stopPropagation()}
                 />

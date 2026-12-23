@@ -525,11 +525,11 @@ fn validate_name(name: &str) -> Result<(), String> {
 pub fn rename_path(path: &std::path::Path, new_name: &str) -> Result<std::path::PathBuf, String> {
     let mut name = new_name.trim().to_string();
     // 快捷方式在格子里显示时不带后缀：改名要把原后缀补回去，否则 `foo.lnk` 会变成
-    // 一个没有扩展名的文件，双击就不打开了。
+    // 一个没有扩展名的文件，双击就不打开了。文件夹本来就没有扩展名，不要补。
     let has_extension = name
         .rsplit_once('.')
         .is_some_and(|(stem, ext)| !stem.is_empty() && !ext.is_empty());
-    if !has_extension {
+    if !has_extension && !path.is_dir() {
         let original = path
             .extension()
             .and_then(|value| value.to_str())

@@ -141,6 +141,27 @@ fn rename_allows_case_only_change() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+#[test]
+fn rename_keeps_shortcut_extension_but_not_on_folders() {
+    let _serial = serial();
+    let dir = sandbox("rename-extension");
+    let shortcut = write_file(&dir, "入口.lnk", "shortcut");
+    let renamed_shortcut = sys::rename_path(&shortcut, "快捷方式").expect("快捷方式应补回 .lnk");
+    assert_eq!(renamed_shortcut.file_name().unwrap(), "快捷方式.lnk");
+    assert!(renamed_shortcut.exists());
+
+    let plain = write_file(&dir, "无扩展名", "plain");
+    let renamed_plain = sys::rename_path(&plain, "仍然无扩展名").expect("无扩展名文件应保持原样");
+    assert_eq!(renamed_plain.file_name().unwrap(), "仍然无扩展名");
+
+    let folder = dir.join("资料.lnk");
+    fs::create_dir(&folder).unwrap();
+    let renamed_folder = sys::rename_path(&folder, "归档").expect("文件夹改名不该自动补扩展名");
+    assert_eq!(renamed_folder.file_name().unwrap(), "归档");
+    assert!(renamed_folder.is_dir());
+    let _ = fs::remove_dir_all(&dir);
+}
+
 // ---------------------------------------------------------------- 移动
 
 #[test]

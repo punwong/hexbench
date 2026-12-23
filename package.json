@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite",
     "test:preview": "node --experimental-strip-types --test scripts/note-preview.test.mjs",
+    "test:launcher": "node --experimental-strip-types --test scripts/launcher-rename.test.mjs",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "tauri": "tauri",
