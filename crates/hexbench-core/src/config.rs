@@ -167,7 +167,7 @@ pub struct LauncherSite {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct LauncherLocation {
-    /// `all` 或 `folder`
+    /// `all`、`folder` 或 `notes`
     pub kind: String,
     /// folder 时的根目录（分类目录或常用文件夹）
     pub base: String,

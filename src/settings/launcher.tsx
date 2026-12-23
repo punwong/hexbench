@@ -166,7 +166,7 @@ export function LauncherPage({
               onChange={(next) => update({ launcher: { panelRememberSize: next } })}
             />
           </Row>
-          <Row label="记住浏览位置" hint="下次打开时回到上次浏览的文件夹。">
+          <Row label="记住浏览位置" hint="下次打开时回到上次浏览的文件夹或便签。">
             <Toggle
               checked={config.launcher.rememberLocation}
               onChange={(value) => update({ launcher: { rememberLocation: value } })}

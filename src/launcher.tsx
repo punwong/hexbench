@@ -5,6 +5,11 @@ import { isInside, parentOf, folderOf } from "./launcher/paths";
 import { PREVIEW_WARM, useLauncherIcons } from "./launcher/useLauncherIcons";
 import { cleanRenameDraft, isImeKey, renameSelection } from "./launcher/rename";
 import { streamDirectory } from "./launcher/streamDirectory";
+import {
+  restoreLocation,
+  savedLocation,
+  type LauncherScope as Scope,
+} from "./launcher/location";
 
 import React, {
   Fragment,
@@ -112,14 +117,6 @@ type LauncherRoot = {
   /** 文件区右键滑动的手势设置 */
   gestures: GestureSettings;
 };
-
-/** 面板现在浏览的是哪一片区域。 */
-type Scope =
-  | { kind: "all" }
-  /** 一棵真实的目录树：某个分类，或者一个常用文件夹。 */
-  | { kind: "folder"; base: string; label: string; pinned?: boolean }
-  /** 收藏：不经过文件系统浏览，直接列笔记。 */
-  | { kind: "notes" };
 
 /** 收藏的一条笔记（和后端 `NoteSummary` 对应）。 */
 type NoteImage = { name: string; path: string };
@@ -441,17 +438,10 @@ function Launcher() {
     return listing;
   }, []);
 
-  // 只恢复侧栏仍可见的位置，用户主动隐藏「全部」时优先打开首个可见分类。
+  // 只恢复侧栏仍可用的位置（分类、固定文件夹或便签）；隐藏「全部」时优先打开首个可见分类。
   const restore = useCallback(
     (listing: LauncherRoot | null) => {
-      const base = listing?.lastBase ?? "";
-      const category = listing?.categories.find(item => !item.hidden && item.path === base);
-      const pinned = !!(base && listing && listing.folders.includes(base) && (listing.lastPinned || !category));
-      const restoreFolder = listing?.rememberLocation && listing.lastKind === "folder" && (pinned || !!category);
-      const first = listing && !listing.allVisible && !restoreFolder
-        ? listing.categories.find(item => !item.hidden) : undefined;
-      const fallback = listing && !listing.allVisible && !restoreFolder && !first
-        ? listing.folders[0] : undefined;
+      const restored = restoreLocation(listing);
       if (listing) {
         const plain = readPref(listing.view, listing.sortKey, listing.sortDir, listing.viewZoom);
         viewPrefs.current = {
@@ -465,27 +455,15 @@ function Launcher() {
         };
         pinnedViewSet.current = listing.pinnedViewSet;
         // 上次停在快速访问里就套那一套，否则用分类的。
-        const pinnedRestore = (restoreFolder && pinned) || !!fallback;
         const pref =
-          pinnedRestore && pinnedViewSet.current ? viewPrefs.current.pinned : plain;
+          restored.usePinnedView && pinnedViewSet.current ? viewPrefs.current.pinned : plain;
         setView(pref.view);
         setSort(pref.sort);
         setZoom(pref.zoom);
         restoredRef.current = true;
       }
-      if (listing && restoreFolder) {
-        setScope({ kind: "folder", base, label: listing.lastLabel || folderLabel(base), pinned });
-        setPath(listing.lastPath || base);
-        return;
-      }
-      const folder = first?.path ?? fallback;
-      if (folder) {
-        setScope({ kind: "folder", base: folder, label: first?.name ?? folderLabel(folder), pinned: !first });
-        setPath(folder);
-        return;
-      }
-      setScope({ kind: "all" });
-      setPath("");
+      setScope(restored.scope);
+      setPath(restored.path);
     },
     [],
   );
@@ -646,16 +624,10 @@ function Launcher() {
 
   // 位置变化就记下来（防抖，避免每次点击都写盘）。
   useEffect(() => {
-    // 收藏不是目录，别把「上次停在收藏」当成一个能还原的文件夹位置。
-    if (!root.rememberLocation || scope.kind === "notes") return;
+    if (!root.rememberLocation) return;
+    const location = savedLocation(scope, path);
     const timer = window.setTimeout(() => {
-      void invoke("launcher_save_location", {
-        kind: scope.kind,
-        base: scope.kind === "folder" ? scope.base : "",
-        label: scope.kind === "folder" ? scope.label : "",
-        path: scope.kind === "folder" ? path : "",
-        pinned: scope.kind === "folder" ? !!scope.pinned : false,
-      }).catch(() => undefined);
+      void invoke("launcher_save_location", location).catch(() => undefined);
     }, 400);
     return () => window.clearTimeout(timer);
   }, [scope, path, root.rememberLocation]);
