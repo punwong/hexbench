@@ -33,6 +33,8 @@ jobs:
       - uses: swatinem/rust-cache@v2
         with:
           workspaces: "."
+          shared-key: release
+          save-if: false
 
       - name: 安装依赖
         run: pnpm install --frozen-lockfile
